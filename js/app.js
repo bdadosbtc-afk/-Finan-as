@@ -22,7 +22,7 @@ const dBr = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) : '';
 const dBrY = d => d ? d.split('-').reverse().join('/') : '';
 const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const CATS_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Transporte', 'Saúde', 'Restaurantes', 'Lazer', 'Educação', 'Compras', 'Assinaturas', 'Juros, taxas e impostos', 'Outros'];
-const CATS_IN = ['Salário', 'Freelance', 'Investimentos', 'Reembolso', 'Outros'];
+const CATS_IN = ['Salário', 'Benefício', 'Freelance', 'Investimentos', 'Reembolso', 'Outros'];
 const TYPE_LABEL = { out: 'Despesa', in: 'Receita', roll: 'Rolagem', third: 'De terceiro', recv: 'Recebimento', pay: 'Adiantamento de fatura' };
 const DEFAULT_ACCTS = [
   { id: 'itau', name: 'Itaú', type: 'card', closeDay: 30, dueDay: 7, limit: 13670, rateRot: 16.52, rateParc: null },
@@ -441,7 +441,7 @@ function renderMais() {
     <div class="tools"><input id="cashVal" inputmode="decimal" placeholder="0,00" value="${S.cfg.cash ? esc((+S.cfg.cash.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" style="width:10em"><button data-act="savecash">Salvar</button><span class="note">${S.cfg.cash ? 'em ' + dBrY(S.cfg.cash.date) : ''}</span></div>
     <h2 style="margin-top:28px">Importar</h2>
     <div class="tools"><button class="go" data-act="pdf">Importar fatura (PDF)</button></div>
-    <p class="note">Faturas de cartão do Itaú e do Nubank. A leitura acontece no seu aparelho; o PDF não é enviado para lugar nenhum.</p>
+    <p class="note">Faturas do Itaú e do Nubank e extrato do Alelo. A leitura acontece no seu aparelho; o PDF não é enviado para lugar nenhum.</p>
     <details><summary>Colar CSV (da página antiga do Claude ou de planilha)</summary>
       <p class="note">Aceita o "Copiar CSV de tudo" da página antiga, ou linhas <b>data;descrição;valor;categoria</b> (valor negativo = despesa).</p>
       <label>Cartão para os lançamentos "Crédito"<select id="csvCard">${accts().filter(C.isCard).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
@@ -461,7 +461,7 @@ function acctForm(a) {
   const card = a.type === 'card';
   return `<form class="card acct" data-acct="${esc(a.id)}" style="margin-bottom:12px">
     <div class="two"><label>Nome<input name="name" value="${esc(a.name)}" maxlength="30" required></label>
-    <label>Tipo<select name="type"><option value="card"${card ? ' selected' : ''}>Cartão de crédito</option><option value="bank"${a.type === 'bank' ? ' selected' : ''}>Conta (débito/Pix)</option><option value="cash"${a.type === 'cash' ? ' selected' : ''}>Dinheiro</option></select></label></div>
+    <label>Tipo<select name="type"><option value="card"${card ? ' selected' : ''}>Cartão de crédito</option><option value="bank"${a.type === 'bank' ? ' selected' : ''}>Conta (débito/Pix)</option><option value="cash"${a.type === 'cash' ? ' selected' : ''}>Dinheiro</option><option value="voucher"${a.type === 'voucher' ? ' selected' : ''}>Vale (Alelo, VR…)</option></select></label></div>
     ${card ? `<div class="two"><label>Dia do fechamento<input name="closeDay" type="number" min="1" max="31" value="${esc(a.closeDay || '')}"></label><label>Dia do vencimento<input name="dueDay" type="number" min="1" max="31" value="${esc(a.dueDay || '')}"></label></div>
     <div class="two"><label>Limite (R$)<input name="limit" inputmode="decimal" value="${a.limit ? esc((+a.limit).toLocaleString('pt-BR')) : ''}"></label><label>Juros do rotativo (% ao mês)<input name="rateRot" inputmode="decimal" value="${a.rateRot ? esc(String(a.rateRot).replace('.', ',')) : ''}"></label></div>
     <label>Juros para parcelar a fatura (% ao mês)<input name="rateParc" inputmode="decimal" value="${a.rateParc ? esc(String(a.rateParc).replace('.', ',')) : ''}" placeholder="se o banco oferecer"></label>` : ''}
@@ -475,8 +475,8 @@ async function openPdf(password) {
   try {
     const lines = await pdfLines(pdfBuf, password);
     const f = parseAny(lines);
-    if (!f) { S.imp = { error: 'Não reconheci lançamentos neste PDF. Por enquanto a leitura funciona com faturas de cartão do Itaú e do Nubank.' }; return render(); }
-    const match = accts().find(a => C.isCard(a) && a.name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(f.bank.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')));
+    if (!f) { S.imp = { error: 'Não reconheci lançamentos neste PDF. Por enquanto a leitura funciona com faturas do Itaú e do Nubank e extrato do Alelo.' }; return render(); }
+    const match = accts().find(a => (f.acctType ? a.type === f.acctType : C.isCard(a)) && a.name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(f.bank.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')));
     S.imp = { f, acct: match ? match.id : '', items: [] };
     buildImportItems();
     render();
@@ -497,7 +497,7 @@ function buildImportItems() {
     const existing = S.txs.get(id);
     let choice = existing && !existing.planned ? choiceOf(existing) : existing && existing.planned ? choiceOf(existing) : guessChoice(it, S.cfg.rules);
     // lançamento manual parecido (mesma conta, mesmo vencimento, mesmo valor) = provável duplicado
-    const manual = !existing && txArr.find(t => t.acct === acctId && t.payDate === f.due && Math.abs(Math.abs(t.amount) - Math.abs(it.amount)) < 0.005 && !t.src);
+    const manual = !existing && txArr.find(t => t.acct === acctId && t.payDate === (f.due || it.date) && Math.abs(Math.abs(t.amount) - Math.abs(it.amount)) < 0.005 && !t.src);
     const dup = (existing && !existing.planned) || !!(manual && !manual.planned);
     return { ...it, id, g, choice, auto: choice, on: !dup, dup, replace: manual && manual.planned ? manual.id : null, person: '' };
   });
@@ -505,7 +505,7 @@ function buildImportItems() {
 function choiceOf(t) {
   if (t.type === 'roll') return t.target && t.target.kind === 'fatura' ? 'r:f:' + t.target.acct : t.target && t.target.kind === 'divida' ? 'r:d' : 'r:?';
   if (t.type === 'third') return 't:' + t.person;
-  if (t.type === 'in') return 'c:Outros';
+  if (t.type === 'in') return 'i:' + (t.cat || 'Outros');
   return 'c:' + (t.cat || 'Outros');
 }
 function choiceOptions(sel, acctId) {
@@ -513,13 +513,14 @@ function choiceOptions(sel, acctId) {
   const opt = (v, l) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`;
   let h = `<optgroup label="Gasto meu">${CATS_OUT.map(c => opt('c:' + c, c)).join('')}</optgroup>`;
   h += `<optgroup label="Rolagem (pagou dívida)">${accts().filter(a => C.isCard(a) && a.id !== acctId).map(a => opt('r:f:' + a.id, 'Pagou fatura do ' + a.name)).join('')}${opt('r:d', 'Pagou boleto de dívida')}${opt('r:?', 'Rolagem (definir depois)')}</optgroup>`;
+  h += `<optgroup label="Entrada">${CATS_IN.map(c => opt('i:' + c, c)).join('')}</optgroup>`;
   h += `<optgroup label="Gasto de terceiro">${pp.map(p => opt('t:' + p, 'De ' + p)).join('')}${opt('t:+', 'Outra pessoa…')}</optgroup>`;
   if (sel && sel.startsWith('t:') && sel !== 't:+' && !pp.includes(sel.slice(2))) h = h.replace('<optgroup label="Gasto de terceiro">', `<optgroup label="Gasto de terceiro">${opt(sel, 'De ' + sel.slice(2))}`);
   return h;
 }
 function renderImport() {
   const I = S.imp;
-  $('#hero').innerHTML = `<h1>Importar fatura</h1><p class="sub">${I.f ? `${esc(I.f.bank)} · vence ${dBrY(I.f.due)}` : 'PDF do Itaú ou do Nubank'}</p>`;
+  $('#hero').innerHTML = `<h1>Importar fatura</h1><p class="sub">${I.f ? (I.f.statement ? `Extrato ${esc(I.f.bank)} · ${dBrY(I.f.from)} a ${dBrY(I.f.to)}` : `${esc(I.f.bank)} · vence ${dBrY(I.f.due)}`) : 'PDF do Itaú, Nubank ou Alelo'}</p>`;
   if (I.loading) { $('#main').innerHTML = `<p>${esc(I.msg)}</p>`; return; }
   if (I.error) { $('#main').innerHTML = `<div class="alert warn"><b class="t">${esc(I.error)}</b></div><div class="tools"><button data-act="impclose">Voltar</button><button data-act="pdf">Escolher outro PDF</button></div>`; return; }
   if (I.password) {
@@ -533,7 +534,7 @@ function renderImport() {
   const rolls = items.filter(i => i.choice.startsWith('r:')), dups = items.filter(i => i.dup).length;
   const fut = items.filter(i => i.inst && i.inst[0] < i.inst[1] && !i.cancelled).reduce((s, i) => s + (i.inst[1] - i.inst[0]), 0);
   $('#main').innerHTML = `<div class="card" style="margin-bottom:16px">
-      <label>Cartão desta fatura<select id="impAcct"><option value="">Escolha…</option>${accts().filter(C.isCard).map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="+">Novo cartão: ${esc(I.f.bank)}</option></select></label>
+      <label>${I.f.statement ? 'Conta deste extrato' : 'Cartão desta fatura'}<select id="impAcct"><option value="">Escolha…</option>${accts().filter(a => I.f.acctType ? a.type === I.f.acctType : C.isCard(a)).map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="+">${I.f.statement ? 'Nova conta' : 'Novo cartão'}: ${esc(I.f.bank)}</option></select></label>
       <p class="note" style="margin-bottom:0">${items.length} lançamentos. ${ok}${I.f.prepaid ? `<br>Você adiantou ${fmt(I.f.prepaid.amount)} desta fatura em ${dBr(I.f.prepaid.date)}; o app desconta do valor a pagar${I.f.toPay ? ` (${fmt(I.f.toPay)})` : ''}.` : ''}${rolls.length ? `<br>${rolls.length} parecem rolagem (Pix no cartão), em laranja: diga o que cada um pagou.` : ''}${dups ? `<br>${dups} já ${dups > 1 ? 'estavam lançados e ficaram' : 'estava lançado e ficou'} desmarcado${dups > 1 ? 's' : ''}.` : ''}${fut ? `<br>As compras parceladas vão gerar ${fut} parcela${fut > 1 ? 's' : ''} prevista${fut > 1 ? 's' : ''} nas próximas faturas.` : ''}</p></div>
     <div class="scroll imp"><table><thead><tr><th></th><th>Lançamento e o que é</th><th class="num">Valor</th></tr></thead><tbody>
     ${items.map((it, i) => `<tr class="${it.choice.startsWith('r:') ? 'r' : ''}${it.dup ? ' dup' : ''}"><td><input type="checkbox" data-pi="${i}"${it.on ? ' checked' : ''} aria-label="Importar"></td><td><span class="note">${dBr(it.pdate)}</span> ${esc(it.desc)}${it.inst ? ` <span class="tag">${it.inst[0]}/${it.inst[1]}</span>` : ''}${it.dup ? ' <span class="tag">já lançado</span>' : ''}
@@ -547,6 +548,7 @@ function txFromChoice(base, choice, person) {
   const t = { ...base };
   delete t.cat; delete t.target; delete t.person;
   if (choice.startsWith('c:')) { t.type = 'out'; t.cat = choice.slice(2); }
+  else if (choice.startsWith('i:')) { t.type = 'in'; t.cat = choice.slice(2); t.amount = Math.abs(t.amount); }
   else if (choice.startsWith('r:')) {
     t.type = 'roll'; t.fee = +base.fee || 0;
     if (choice.startsWith('r:f:')) { const a = acct(choice.slice(4)); t.target = { kind: 'fatura', acct: choice.slice(4), due: C.nextDue(a, base.pdate || base.date) }; }
@@ -562,7 +564,7 @@ function doImport() {
     if (it.choice === 't:+' && !it.person.trim()) { toast('Digite o nome da pessoa em "Outra pessoa".'); return; }
     if (it.choice !== it.auto && it.choice.startsWith('c:') && !it.auto.startsWith('r:') && !it.juros && it.amount > 0) { S.cfg.rules[mkey(it.orig)] = it.choice; learned = true; }
     const existing = S.txs.get(it.id);
-    const base = { id: it.id, amount: it.amount, date: it.date, pdate: it.pdate, payDate: f.due, desc: it.desc.slice(0, 80), acct: a.id, orig: it.orig.slice(0, 80), src: 'fatura', ts: Date.now(), planned: false };
+    const base = { id: it.id, amount: it.amount, date: it.date, pdate: it.pdate, payDate: f.due || it.date, desc: it.desc.slice(0, 80), acct: a.id, orig: it.orig.slice(0, 80), src: 'fatura', ts: Date.now(), planned: false };
     if (existing && existing.fee) base.fee = existing.fee;
     if (it.inst) { base.inst = { n: it.inst[0], t: it.inst[1], g: it.g }; }
     const t = txFromChoice(base, it.choice, it.person);
@@ -784,7 +786,7 @@ document.addEventListener('change', e => {
   else if (t.dataset.pi) { S.imp.items[+t.dataset.pi].on = t.checked; renderImport(); }
   else if (t.dataset.pc) { S.imp.items[+t.dataset.pc].choice = t.value; renderImport(); }
   else if (t.id === 'impAcct') {
-    if (t.value === '+') { const id = 'a' + Date.now().toString(36); S.cfg.accounts = [...accts(), { id, name: S.imp.f.bank, type: 'card', closeDay: +S.imp.f.close.slice(8, 10), dueDay: +S.imp.f.due.slice(8, 10), limit: 0 }]; saveCfg(true); S.imp.acct = id; }
+    if (t.value === '+') { const id = 'a' + Date.now().toString(36); const F0 = S.imp.f; S.cfg.accounts = [...accts(), F0.acctType ? { id, name: F0.bank, type: F0.acctType } : { id, name: F0.bank, type: 'card', closeDay: +F0.close.slice(8, 10), dueDay: +F0.due.slice(8, 10), limit: 0 }]; saveCfg(true); S.imp.acct = id; }
     else S.imp.acct = t.value;
     buildImportItems(); renderImport();
   }

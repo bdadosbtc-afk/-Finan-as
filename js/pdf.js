@@ -158,7 +158,52 @@ export function parseNubank(lines) {
   return { bank: 'Nubank', card, close, due, total: hasSub ? r2(sub) : null, toPay: pay ? parseVal(pay[1]) : null, prepaid, items };
 }
 
-export const PARSERS = [parseNubank, parseItau];
+// Extrato Alelo (vale-alimentação/refeição). Cada mês começa com "Período: <Mês> <ano>".
+const MESES = { janeiro: 1, fevereiro: 2, 'março': 3, marco: 3, abril: 4, maio: 5, junho: 6, julho: 7, agosto: 8, setembro: 9, outubro: 10, novembro: 11, dezembro: 12 };
+const TRANS = /(COMPRA\b|DISPONIBILIZA|ESTORNO|CANCELAMENTO|TRANSFER|RECARGA|CARGA\b|SAQUE|PAGAMENTO|TARIFA|AJUSTE)/i;
+const CONT = /(ALIMENTA|REFEI|DE CR[ÉE]DITO|COMPRA\/|^- |\s- )/i;
+export function parseAlelo(lines) {
+  const txt = lines.join('\n');
+  if (!/EXTRATO ALELO/i.test(txt) && !(/alelo/i.test(txt) && /Per[ií]odo:/i.test(txt))) return null;
+  const card = (txt.match(/Cart[aã]o:?\s*(\d{4})/) || [])[1] || '';
+  let pY = null, pM = null, last = null;
+  const items = [];
+  for (const l of lines) {
+    const p = l.match(/Per[ií]odo:\s*([A-Za-zçÇ]+)\s+(\d{4})/i);
+    if (p && MESES[p[1].toLowerCase()]) { pM = MESES[p[1].toLowerCase()]; pY = +p[2]; last = null; continue; }
+    if (!pY) continue;
+    const r = l.match(/^(\d{2})\/(\d{2})\s+(.*?)\s*(D[ÉE]BITO|CR[ÉE]DITO)\s+R\$\s*([\d.]+,\d{2})$/i);
+    if (r) {
+      const mm = +r[2], y = mm > pM + 1 ? pY - 1 : (pM === 12 && mm === 1 ? pY + 1 : pY);
+      const mid = r[3], k = mid.search(TRANS);
+      const est = (k >= 0 ? mid.slice(0, k) : mid).trim(), tr = (k >= 0 ? mid.slice(k) : '').trim();
+      const credit = /CR/i.test(r[4]), val = parseVal(r[5]);
+      const date = y + '-' + r[2] + '-' + r[1];
+      last = { pdate: date, date, orig: est || tr, est, tr, amount: credit ? -val : val, inst: null, info: '', md: 'buy', def: 'Restaurantes' };
+      if (credit && /DISPONIBILIZA|RECARGA|CARGA/i.test(tr)) { last.choice = 'i:Benefício'; last.desc = 'Recarga Alelo'; last.orig = 'RECARGA ALELO'; }
+      else if (credit) { last.refund = true; last.desc = 'Estorno Alelo'; last.orig = 'ESTORNO ALELO'; }
+      else last.desc = clean(est || tr);
+      items.push(last);
+      continue;
+    }
+    // continuação do nome do estabelecimento (antes do texto da coluna Transação)
+    if (last && !last.more && last.est) {
+      last.more = true;
+      const k = l.search(CONT), extra = (k >= 0 ? l.slice(0, k) : l).trim();
+      if (extra && !/^(Data|Estabelecimento|MATHEUS|Final)/i.test(extra) && extra.length < 30) { last.orig = (last.est + ' ' + extra).trim(); last.desc = clean(last.orig); }
+    } else if (last) last.more = true;
+  }
+  // Estorno: procura a compra de mesmo valor (mesmo dia ou antes) para dar nome e categoria.
+  for (const e of items.filter(i => i.refund)) {
+    const c = items.filter(i => !i.refund && !i.choice && Math.abs(i.amount + e.amount) < 0.005 && i.date <= e.date).sort((a, b) => b.date.localeCompare(a.date))[0];
+    if (c) { e.desc = 'Estorno: ' + c.desc; e.orig = 'ESTORNO ' + c.orig; e.estOf = c.orig; }
+  }
+  if (!items.length) return null;
+  const ds = items.map(i => i.date).sort();
+  return { bank: 'Alelo', acctType: 'voucher', statement: true, card, close: null, due: null, from: ds[0], to: ds[ds.length - 1], total: null, items };
+}
+
+export const PARSERS = [parseNubank, parseItau, parseAlelo];
 
 export function parseAny(lines) {
   for (const P of PARSERS) { const r = P(lines); if (r && r.items.length) return r; }
@@ -181,6 +226,7 @@ export const mkey = s => String(s).toUpperCase().replace(/[^A-Z]/g, '').slice(0,
 
 // Devolve a escolha inicial no formato do seletor: 'c:Categoria' | 'r:?' | 't:Pessoa' | 'i:Reembolso'
 export function guessChoice(it, rules) {
+  if (it.choice) return it.choice;
   if (it.juros) return 'c:Juros, taxas e impostos';
   const w = (it.info.split(' ')[0] || '').toLowerCase();
   const learned = rules && rules[mkey(it.orig)];
@@ -189,5 +235,5 @@ export function guessChoice(it, rules) {
   const base = it.estOf || it.orig;
   for (const [re, c] of KW.slice(1)) if (re.test(base)) return 'c:' + c;
   if (ITAU[w]) return 'c:' + ITAU[w];
-  return 'c:' + (it.md === 'svc' ? 'Contas da casa' : 'Outros');
+  return 'c:' + (it.def || (it.md === 'svc' ? 'Contas da casa' : 'Outros'));
 }

@@ -277,7 +277,7 @@ export function alerts(txs, accts, cfg, today, horizon = 15) {
   const billList = Object.values(bills).map(b => ({ ...b, cash: r2(Math.max(0, b.total - b.rolled)) })).filter(b => b.cash > 0);
   const need = r2(billList.reduce((s, b) => s + b.cash, 0));
   if (need > 0) {
-    const income = r2(all.filter(t => (t.type === 'in' || t.type === 'recv') && t.date >= today && t.date <= end).reduce((s, t) => s + (+t.amount), 0));
+    const income = r2(all.filter(t => (t.type === 'in' || t.type === 'recv') && !(byId[t.acct] && byId[t.acct].type === 'voucher') && t.date >= today && t.date <= end).reduce((s, t) => s + (+t.amount), 0));
     const bal = cfg.cash && cfg.cash.date && cfg.cash.date >= addDays(today, -7) ? +cfg.cash.value || 0 : null;
     const have = r2(income + (bal || 0));
     const gap = r2(need - have);
