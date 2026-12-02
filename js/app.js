@@ -640,7 +640,9 @@ async function openPdf(password) {
 }
 function buildImportItems() {
   const { f } = S.imp, acctId = S.imp.acct;
-  const seen = {};
+  const seen = {}, used = new Set();
+  const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+  const isIn = t => t.type === 'in' || t.type === 'recv' || (t.type === 'out' && t.amount < 0);
   S.imp.items = f.items.map(it => {
     const base = acctId + '|' + it.orig + '|' + it.amount.toFixed(2);
     let id, g = null;
@@ -649,7 +651,15 @@ function buildImportItems() {
     const existing = S.txs.get(id);
     let choice = existing && !existing.planned ? choiceOf(existing) : existing && existing.planned ? choiceOf(existing) : guessChoice(it, S.cfg.rules);
     // lançamento manual parecido (mesma conta, mesmo vencimento, mesmo valor) = provável duplicado
-    const manual = !existing && txArr.find(t => t.acct === acctId && t.payDate === (f.due || it.date) && Math.abs(Math.abs(t.amount) - Math.abs(it.amount)) < 0.005 && !t.src);
+    // fatura: mesmo vencimento; extrato: até 3 dias de diferença. Cada lançamento manual casa com uma linha só.
+    let manual = null;
+    if (!existing) {
+      const cands = txArr.filter(t => t.acct === acctId && !t.src && !used.has(t.id) && isIn(t) === (it.amount < 0) && Math.abs(Math.abs(t.amount) - Math.abs(it.amount)) < 0.005
+        && (f.due ? t.payDate === f.due : days(t.payDate || t.date, it.date) <= 3));
+      if (!f.due) cands.sort((a, b) => days(a.payDate || a.date, it.date) - days(b.payDate || b.date, it.date));
+      manual = cands[0] || null;
+      if (manual) used.add(manual.id);
+    }
     const dup = (existing && !existing.planned) || !!(manual && !manual.planned);
     return { ...it, id, g, choice, auto: choice, on: !dup && !choice.startsWith('x:'), dup, replace: manual && manual.planned ? manual.id : null, person: '' };
   });
