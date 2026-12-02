@@ -445,22 +445,26 @@ function renderMes() {
       </div>
       <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Saldo do mês dia a dia"></svg></div>
       <div class="leg"><span><i style="background:var(--bink)"></i>Saldo do mês, dia a dia</span><span><i style="background:var(--acc)"></i>Gastos do dia</span></div>`;
-    const names = [...new Set([...Object.keys(g), ...Object.values(CAT_GROUPS).flat(), ...Object.keys(S.cfg.budgets).filter(k => S.cfg.budgets[k] > 0)])].sort((a, b) => (g[b] || 0) - (g[a] || 0));
+    const names = [...new Set([...Object.keys(g), ...Object.keys(S.cfg.budgets).filter(k => S.cfg.budgets[k] > 0)])].filter(n => !CAT_GROUPS[n]).sort((a, b) => (g[b] || 0) - (g[a] || 0));
     const thL = list.filter(t => t.type === 'third' && (!S.fa || t.acct === S.fa)), thV = sumAmt(thL);
     const grpT = Object.values(CAT_GROUPS).map(v => v.reduce((a, c) => a + (g[c] || 0), 0));
     const mx = Math.max(1, thV, ...grpT, ...names.map(n => Math.max(g[n] || 0, S.cfg.budgets[n] || 0)));
     const bar = v => `<div class="mt"><i style="width:${Math.max(0, v / mx * 100).toFixed(1)}%"></i></div>`;
-    const catRow = (n, sub) => { const v = g[n] || 0, b = S.cfg.budgets[n] || 0, over = b && v > b, w = Math.max(0, b ? Math.min(100, v / b * 100) : v / mx * 100);
-        return `<div class="row${sub ? ' subc' : ''}${over ? ' over' : ''}${S.fc === n ? ' sel' : ''}"><button class="link" data-cat="${esc(n)}">${esc(n)}</button><span class="vl">${b ? `${fmt(v)} de ${fmt(b)}` : fmt(v)}</span><div class="mt"><i style="width:${w.toFixed(1)}%"></i></div><div class="bd">Limite <input data-bud="${esc(n)}" inputmode="decimal" placeholder="sem limite" value="${b ? esc(b.toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" aria-label="Limite de ${esc(n)}"><span>${b ? (over ? 'passou ' + fmt(v - b) : 'restam ' + fmt(b - v)) : ''}</span></div></div>`; }
+    const catRow = (n, v = g[n] || 0, extra = '') => { const b = S.cfg.budgets[n] || 0, over = b && v > b, w = Math.max(0, b ? Math.min(100, v / b * 100) : v / mx * 100);
+        return `<div class="row${over ? ' over' : ''}${S.fc === n ? ' sel' : ''}"><button class="link" data-cat="${esc(n)}">${esc(n)}</button><span class="vl">${b ? `${fmt(v)} de ${fmt(b)}` : fmt(v)}</span><div class="mt"><i style="width:${w.toFixed(1)}%"></i></div>${extra}<div class="bd">Limite <input data-bud="${esc(n)}" inputmode="decimal" placeholder="sem limite" value="${b ? esc(b.toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" aria-label="Limite de ${esc(n)}"><span>${b ? (over ? 'passou ' + fmt(v - b) : 'restam ' + fmt(b - v)) : ''}</span></div></div>`; }
     const inGrp = new Set(Object.values(CAT_GROUPS).flat());
     const fix = pendingFixed(ym);
     $('#main').innerHTML = `${alertsHtml()}
       ${filterBar()}
       <div class="grid"><section><h2>Gastos por categoria${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
       <p class="note" style="margin-top:-6px">Toque no nome da categoria para ver só os lançamentos dela. Limite mensal é opcional; se passar, a barra fica vermelha.</p>
-      ${Object.entries(CAT_GROUPS).map(([k, v]) => { const t = v.reduce((a, c) => a + (g[c] || 0), 0); return `<div class="row grp${S.fc === k ? ' sel' : ''}"><button class="link" data-cat="${esc(k)}">${esc(k)}</button><span class="vl"><b>${fmt(t)}</b></span>${bar(t)}</div>` + v.slice().sort((a, b) => (g[b] || 0) - (g[a] || 0)).map(c => catRow(c, true)).join(''); }).join('')}
+      ${(() => {
+        const rows = Object.entries(CAT_GROUPS).map(([k, v]) => ({ n: k, v: v.reduce((a, c) => a + (g[c] || 0), 0), grp: v }))
+          .concat(names.filter(n => !inGrp.has(n)).map(n => ({ n, v: g[n] || 0 }))).sort((a, b) => b.v - a.v);
+        const html = rows.map(r => r.grp ? catRow(r.n, r.v, `<div class="parts">${r.grp.filter(c => g[c]).sort((a, b) => g[b] - g[a]).map(c => `<button class="link" data-cat="${esc(c)}">${esc(c)}</button> ${fmt(g[c])}`).join(' · ') || '<span>nada neste mês</span>'}</div>`) : catRow(r.n)).join('');
+        return html || '<div class="empty">Seus gastos do mês aparecem aqui por categoria.</div>';
+      })()}
       ${(() => { const th = thL, v = thV; return v ? `<div class="row${S.fc === 'Gastos de terceiros' ? ' sel' : ''}"><button class="link" data-cat="Gastos de terceiros">Gastos de terceiros</button><span class="vl">${fmt(v)}</span>${bar(v).replace('<i ', '<i class="th" ')}<div class="bd"><span>No seu cartão, mas não entra nos seus gastos (${[...new Set(th.map(t => t.person).filter(Boolean))].map(esc).join(', ') || 'sem nome'})</span></div></div>` : ''; })()}
-      ${names.filter(n => !inGrp.has(n)).map(n => catRow(n)).join('') || (names.length ? '' : '<div class="empty">Seus gastos do mês aparecem aqui por categoria.</div>')}
       </section>
       <section><h2>Resumo</h2>
         ${detLink('Receitas', s.inc, 'pos', 'c-inc')}
@@ -1117,7 +1121,7 @@ function migrateVeic() {
   const rules = { ...(S.cfg.rules || {}) };
   for (const k of Object.keys(rules)) { if (rules[k] === 'c:Carro/Moto') rules[k] = 'c:' + vehCat(k, 'Manutenção'); else if (rules[k] === 'c:Transporte') { const c = vehCat(k, null); if (c) rules[k] = 'c:' + c; } }
   const budgets = { ...(S.cfg.budgets || {}) };
-  if (budgets['Carro/Moto']) { budgets['Manutenção'] = (budgets['Manutenção'] || 0) + budgets['Carro/Moto']; delete budgets['Carro/Moto']; }
+  if (budgets['Carro/Moto']) { budgets['Veículo'] = (budgets['Veículo'] || 0) + budgets['Carro/Moto']; delete budgets['Carro/Moto']; }
   S.cfg = { ...S.cfg, rules, budgets, migVeic: true, migVeic2: true };
   store.putCfg(S.cfg);
   if (puts.length) store.batch(puts);
