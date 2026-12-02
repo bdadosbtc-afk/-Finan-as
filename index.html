@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Minhas Finanças</title>
+<meta name="theme-color" content="#4fb3e8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b1726" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Finanças">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Caderno de contas da casa: faixa azul-céu com o número do mês, tinta marinho,
+   laranja só para gastos, estouros e alertas. Outfit nos títulos, Inter no resto. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e6eef7);--mute:light-dark(#566a80,#93a6bb);
+--sky:light-dark(#4fb3e8,#12385a);--bink:light-dark(#0b2340,#eaf6ff);--bmute:light-dark(#1d4a72,#a9c9e4);
+--card:light-dark(#f3f7fb,#10233a);--line:light-dark(#dce5ee,#1f3552);--acc:#ff7a1a;--accd:light-dark(#c4560a,#ff9a4d);
+--inc:light-dark(#11609e,#6cc4f2);--field:light-dark(#ffffff,#0e1f33);--warnbg:light-dark(#fff1e6,#2a1d12);--okbg:light-dark(#e8f4fc,#0f2a40);
+--tabh:64px}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 24px)}
+h1,h2,h3,.big{font-family:Outfit,Inter,sans-serif;font-weight:600}
+.band{padding:clamp(20px,4vw,48px) max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+.top{background:var(--sky);color:var(--bink);padding-top:max(clamp(20px,4vw,48px),env(safe-area-inset-top))}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
+.brand{font:600 17px Outfit,sans-serif}.brand small{display:block;font:400 13px Inter,sans-serif;color:var(--bmute)}
+.nav{display:flex;align-items:center;gap:6px}.nav b{font:600 18px Outfit,sans-serif;min-width:8.5em;text-align:center}
+button,select,input,textarea{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;border-radius:10px;border:1px solid transparent;padding:0 14px;cursor:pointer;background:var(--card);color:var(--ink)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.top button{background:rgba(255,255,255,.28);color:var(--bink)}
+.ic{width:44px;padding:0;font-size:20px}
+.seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--card);border-radius:12px;padding:4px;gap:4px}
+.seg button{background:transparent}.seg button[aria-pressed=true]{background:var(--field);box-shadow:0 1px 3px rgba(0,0,0,.12);font-weight:600}
+.top .seg{background:rgba(255,255,255,.22);margin-top:14px}.top .seg button{background:transparent}.top .seg button[aria-pressed=true]{background:rgba(255,255,255,.55);box-shadow:none}
+:root[data-theme=dark] .top .seg button[aria-pressed=true]{background:rgba(255,255,255,.14)}
+@media(prefers-color-scheme:dark){.top .seg button[aria-pressed=true]{background:rgba(255,255,255,.14)}}
+h1{font-size:clamp(28px,4.4vw,46px);line-height:1.08;margin:18px 0 4px;text-wrap:balance}
+.sub{color:var(--bmute);margin:0 0 18px}
+.figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.fg{background:rgba(255,255,255,.22);border-radius:14px;padding:12px 14px}
+@media(prefers-color-scheme:dark){.fg{background:rgba(255,255,255,.06)}}
+.fg span{display:block;font-size:13px;color:var(--bmute)}.fg .big{font-size:clamp(19px,2.3vw,27px);white-space:nowrap}.fg small{font-size:13px;color:var(--bmute)}
+.fig{position:relative;min-height:220px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.leg{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--bmute);margin-top:6px}.leg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+main h2{font-size:23px;margin:0 0 12px}main h3{font-size:18px;margin:0 0 8px}
+section{margin-bottom:40px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+.note{font-size:13px;color:var(--mute)}
+.tools{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px;align-items:center}
+.tools input[type=search]{flex:1 1 200px}
+input,select,textarea{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--field);width:100%}
+.tools select,.tools input{width:auto}
+label{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+.chk{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--ink)}.chk input{width:22px;min-height:22px}
+.go{background:var(--ink);color:var(--bg);font-weight:600}
+.link{background:none;padding:0 6px;color:var(--mute);text-decoration:underline}
+.card{background:var(--card);border-radius:16px;padding:clamp(14px,2.4vw,22px)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.alert{border-radius:14px;padding:14px 16px;margin-bottom:12px;background:var(--okbg)}
+.alert.warn{background:var(--warnbg)}.alert b.t{display:block;font:600 17px Outfit,sans-serif;margin-bottom:4px}
+.alert.warn b.t{color:var(--accd)}
+.alert ul{margin:6px 0 0;padding-left:18px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.row .vl{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mt{grid-column:1/-1;height:10px;background:light-dark(#e3ebf3,#1a3150);border-radius:6px;overflow:hidden}
+.mt i{display:block;height:100%;background:var(--inc);border-radius:6px}
+.over .mt i{background:var(--acc)}.over .vl{color:var(--accd);font-weight:600}
+.bd{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
+.bd input{width:9em;min-height:36px;padding:4px 10px;font-size:15px}
+table{width:100%;border-collapse:collapse}
+th{font-size:13px;color:var(--mute);font-weight:500;text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.neg{color:var(--accd)}.pos{color:var(--inc);font-weight:500}
+.tag{display:inline-block;font-size:12px;color:var(--mute);background:var(--card);border-radius:6px;padding:0 6px;margin-left:4px;white-space:nowrap}
+.tag.o{background:var(--warnbg);color:var(--accd)}
+tr.tx{cursor:pointer}tr.tx:hover td{background:var(--card)}
+tr.plan td{opacity:.65}
+.empty{padding:24px;text-align:center;color:var(--mute);background:var(--card);border-radius:14px}
+.fixbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--card);border-radius:12px;padding:10px 14px;margin-bottom:14px}
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-template-columns:repeat(5,1fr);background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+.tabs a{display:flex;align-items:center;justify-content:center;height:var(--tabh);color:var(--mute);text-decoration:none;font-size:14px;font-weight:500}
+.tabs a[aria-current=page]{color:var(--ink);box-shadow:inset 0 3px 0 var(--acc)}
+.fab{position:fixed;right:max(18px,env(safe-area-inset-right));bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 16px);z-index:6;width:60px;height:60px;border-radius:30px;background:var(--acc);color:#fff;font-size:32px;line-height:1;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+dialog{border:0;border-radius:18px;padding:0;width:min(560px,100vw - 16px);max-height:calc(100dvh - 24px);background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(5,15,30,.55)}
+dialog form{display:grid;gap:12px;padding:20px}
+dialog h2{margin:0;font-size:22px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+#toast{position:fixed;left:50%;bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 90px);transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:12px;padding:6px 8px 6px 16px;display:none;align-items:center;gap:10px;z-index:20;max-width:92vw}
+#toast button{background:transparent;color:var(--acc);font-weight:600}
+#login{position:fixed;inset:0;z-index:30;background:var(--sky);color:var(--bink);display:grid;place-items:center;padding:24px}
+#login .box{max-width:420px;text-align:center}#login h1{margin:0 0 8px}
+#login button{background:#fff;color:#1f1f1f;font-weight:600;min-height:52px;padding:0 22px;margin-top:18px;border-radius:26px}
+#login p{color:var(--bmute)}
+.imp tr.r td{background:var(--warnbg)}.imp tr.dup td{opacity:.55}.imp td select{min-height:38px;padding:4px 8px;font-size:15px;width:100%;max-width:280px}
+.imp td input[type=checkbox]{width:22px;min-height:22px}
+.acct{display:grid;gap:10px}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--card);font-size:13px}
+@media(min-width:900px){
+  body{padding-bottom:40px}
+  .tabs{position:sticky;top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--line);grid-template-columns:repeat(5,minmax(0,140px));justify-content:center;padding:0}
+  .tabs a[aria-current=page]{box-shadow:inset 0 -3px 0 var(--acc)}
+  .fab{bottom:28px}#toast{bottom:28px}
+}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.nav b{min-width:0}.two{grid-template-columns:minmax(0,1fr)}
+  table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;padding-block:10px;border-bottom:1px solid var(--line)}
+  .stack td{border:0;padding:0}.stack td.d{grid-row:1/3;color:var(--mute);font-size:13px;padding-top:2px}.stack td.c{grid-column:2;font-size:13px;color:var(--mute)}.stack td.num{grid-column:3;grid-row:1}
+  dialog{width:100vw;max-width:100vw;margin:auto 0 0;border-radius:18px 18px 0 0}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+pre,.scroll{overflow-x:auto}
+</style>
+</head>
+<body>
+<div id="login" hidden><div class="box">
+  <h1>Minhas Finanças</h1>
+  <p>Controle de gastos, faturas, rolagem de dívida e quem te deve, sincronizado entre celular e computador.</p>
+  <button id="loginBtn">Entrar com Google</button>
+  <p id="loginMsg" role="status"></p>
+</div></div>
+
+<header class="band top"><div class="wrap">
+  <div class="bar">
+    <div class="brand">Minhas Finanças<small id="status">Conectando…</small></div>
+    <div class="nav" id="monthNav"><button class="ic" id="prev" aria-label="Anterior">‹</button><b id="period">—</b><button class="ic" id="next" aria-label="Próximo">›</button><button id="now">Hoje</button></div>
+  </div>
+  <div class="seg" id="modeSeg" role="group" aria-label="Como ver"><button data-mode="comp" aria-pressed="true">Por compra</button><button data-mode="cash" aria-pressed="false">Por pagamento</button></div>
+  <div id="hero"></div>
+</div></header>
+<nav class="tabs" id="tabs" aria-label="Seções">
+  <a href="#mes">Mês</a><a href="#ano">Ano</a><a href="#proximos">Próximos</a><a href="#dividas">Dívidas</a><a href="#mais">Mais</a>
+</nav>
+<main class="band"><div class="wrap" id="main"></div></main>
+<button class="fab" id="add" aria-label="Novo lançamento">+</button>
+
+<dialog id="dlg"><form id="form" method="dialog" autocomplete="off">
+  <h2 id="fTitle">Novo lançamento</h2>
+  <div class="seg" id="fType" role="group" aria-label="Tipo" style="display:grid;grid-template-columns:repeat(3,1fr)">
+    <button type="button" data-t="out">Despesa</button><button type="button" data-t="in">Receita</button><button type="button" data-t="roll">Rolagem</button>
+    <button type="button" data-t="third">De terceiro</button><button type="button" data-t="recv" style="grid-column:span 2">Recebi de terceiro</button>
+  </div>
+  <p class="note" id="fHelp"></p>
+  <div class="two">
+    <label>Valor (R$)<input id="fVal" inputmode="decimal" placeholder="0,00" required></label>
+    <label>Data<input id="fDate" type="date" required></label>
+  </div>
+  <label>Descrição<input id="fDesc" maxlength="80" placeholder="Ex.: Mercado do mês"></label>
+  <div class="two">
+    <label>Conta ou cartão<select id="fAcct"></select></label>
+    <label id="lCat">Categoria<select id="fCat"></select></label>
+  </div>
+  <div class="two" id="gRoll">
+    <label>O que pagou<select id="fTarget"></select></label>
+    <label>Quanto chegou do outro lado<input id="fGot" inputmode="decimal" placeholder="opcional"></label>
+  </div>
+  <label id="lPerson">Pessoa<input id="fPerson" list="peopleList" maxlength="40" placeholder="Nome"></label>
+  <datalist id="peopleList"></datalist>
+  <div class="two" id="gInst">
+    <label>Parcelas<select id="fInst"></select></label>
+    <span class="note" id="fInstTxt" style="align-self:end"></span>
+  </div>
+  <label class="chk" id="lFixed"><input type="checkbox" id="fFixed"> Repete todo mês</label>
+  <label class="chk" id="lApply" hidden><input type="checkbox" id="fApply" checked> Aplicar também às próximas parcelas</label>
+  <p class="note" id="fDue"></p>
+  <p class="note" id="fMsg" role="status"></p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="go" id="fSave" type="submit" style="flex:1">Salvar</button>
+    <button type="button" id="fDel" hidden>Excluir</button>
+    <button type="button" id="fCancel">Cancelar</button>
+  </div>
+</form></dialog>
+<input type="file" id="pdfIn" accept="application/pdf,.pdf" hidden>
+<div id="toast" role="status"><span id="toastTxt"></span><button id="undo">Desfazer</button></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

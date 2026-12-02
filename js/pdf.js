@@ -1,0 +1,193 @@
+// Leitura de faturas em PDF, feita inteiramente no navegador (pdf.js local em /vendor).
+import { parseVal, pad, r2 } from './calc.js';
+
+const BASE = new URL('../vendor/pdfjs/', import.meta.url).href;
+
+function loadScript(src) {
+  return new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = () => no(new Error('load'));
+    document.head.appendChild(s);
+  });
+}
+let ready;
+function lib() {
+  // Carregar o worker antes faz o pdf.js rodar na própria página (sem Worker separado).
+  return ready || (ready = loadScript(BASE + 'pdf.worker.min.js')
+    .then(() => loadScript(BASE + 'pdf.min.js'))
+    .then(() => { const L = window.pdfjsLib; L.GlobalWorkerOptions.workerSrc = BASE + 'pdf.worker.min.js'; return L; })
+    .catch(e => { ready = null; throw e; }));
+}
+
+// Texto do PDF em linhas, respeitando faturas com duas colunas.
+export async function pdfLines(buf, password) {
+  const L = await lib();
+  const doc = await L.getDocument({ data: buf.slice(0), password, isEvalSupported: false }).promise;
+  const out = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const pg = await doc.getPage(i);
+    const W = pg.getViewport({ scale: 1 }).width;
+    const tc = await pg.getTextContent();
+    const dx = tc.items.filter(it => /^DATA$/i.test(it.str.trim())).map(it => it.transform[4]);
+    const B = dx.length && Math.max(...dx) - Math.min(...dx) > W / 4 ? Math.max(...dx) - 5 : Infinity;
+    const cols = [[], []];
+    for (const it of tc.items) {
+      if (!it.str) continue;
+      cols[it.transform[4] < B ? 0 : 1].push({ x: it.transform[4], y: it.transform[5], w: it.width || 0, s: it.str });
+    }
+    for (const c of cols) {
+      c.sort((a, b) => b.y - a.y || a.x - b.x);
+      let ln = null;
+      for (const it of c) {
+        if (!ln || Math.abs(ln.y - it.y) > 2) { if (ln) out.push(ln); ln = { y: it.y, items: [] }; }
+        ln.items.push(it);
+      }
+      if (ln) out.push(ln);
+    }
+  }
+  return out.map(l => {
+    l.items.sort((a, b) => a.x - b.x);
+    let s = '', end = -1e9;
+    for (const it of l.items) {
+      if (s && it.x - end > 1.2 && !/\s$/.test(s)) s += ' ';
+      s += it.s; end = it.x + it.w;
+    }
+    return s.replace(/\s+/g, ' ').trim();
+  }).filter(Boolean);
+}
+
+const clean = s => s.replace(/\*/g, ' ').replace(/\s+/g, ' ').trim();
+const yearFor = (mm, cY, cM) => (mm > cM ? cY - 1 : cY);
+
+export function parseItau(lines) {
+  const txt = lines.join('\n');
+  const m = txt.match(/Emiss[aã]o:\s*(\d{2})\/(\d{2})\/(\d{4})/) || txt.match(/Postagem:\s*(\d{2})\/(\d{2})\/(\d{4})/);
+  const v = txt.match(/Vencimento:\s*(\d{2})\/(\d{2})\/(\d{4})/);
+  if (!m || !v) return null;
+  const cY = +m[3], cM = +m[2], close = `${m[3]}-${m[2]}-${m[1]}`, due = `${v[3]}-${v[2]}-${v[1]}`;
+  const tm = txt.match(/Total dos lan[cç]amentos atuais\s*([\d.]+,\d{2})/i);
+  const card = (txt.match(/Cart[aã]o\s+\d{4}\.X{4}\.X{4}\.(\d{4})/) || [])[1] || '';
+  let md = null, last = null;
+  const items = [];
+  for (const l of lines) {
+    if (/^Lan[cç]amentos: compras e saques/i.test(l)) { md = 'buy'; last = null; continue; }
+    if (/^Lan[cç]amentos: produtos e servi[cç]os/i.test(l)) { md = 'svc'; last = null; continue; }
+    if (/^(Pagamentos efetuados|Compras parceladas|Lan[cç]amentos no cart|Lan[cç]amentos produtos|Total d|Limites de cr|Encargos|Pr[oó]xima fatura)/i.test(l)) { md = null; last = null; continue; }
+    if (!md) continue;
+    const r = l.match(/^(\d{2})\/(\d{2})\s+(.+?)\s+(-?[\d.]+,\d{2})$/);
+    if (r) {
+      let orig = r[3].trim(), inst = null;
+      const pdate = yearFor(+r[2], cY, cM) + '-' + r[2] + '-' + r[1];
+      const p = orig.match(/\s(\d{2})\/(\d{2})$/);
+      if (p) { inst = [+p[1], +p[2]]; orig = orig.slice(0, p.index).trim(); }
+      const val = parseVal(r[4]);
+      last = { pdate, date: inst && inst[0] > 1 ? close : pdate, orig, desc: (val < 0 ? 'Estorno: ' : '') + clean(orig), amount: val, inst, info: '', md };
+      items.push(last);
+      continue;
+    }
+    if (last && !last.info) {
+      last.info = l;
+      const j = md === 'svc' && l.match(/Principal \(R\$\s*([\d.]+,\d{2})\)\s*\+\s*Juros \(R\$\s*([\d.]+,\d{2})\)/i);
+      if (j) {
+        const pr = parseVal(j[1]), ju = parseVal(j[2]);
+        if (Math.abs(pr + ju - last.amount) < 0.02) {
+          last.amount = pr;
+          items.push({ pdate: last.pdate, date: last.date, orig: 'JUROS ' + last.orig, desc: 'Juros: ' + last.desc, amount: ju, inst: null, info: '', md, juros: true });
+        }
+      }
+    }
+  }
+  // Pagou mais que a fatura anterior: a diferença é adiantamento desta fatura.
+  const ant = txt.match(/Total da fatura anterior\s*([\d.]+,\d{2})/i), pg = txt.match(/Total dos pagamentos\s*-?([\d.]+,\d{2})/i);
+  let prepaid = null;
+  if (ant && pg) {
+    const v = r2(parseVal(pg[1]) - parseVal(ant[1]));
+    const ds = [...txt.matchAll(/(\d{2})\/(\d{2}) Pagamento/g)].pop();
+    if (v > 0.01) prepaid = { amount: v, date: ds ? yearFor(+ds[2], cY, cM) + '-' + ds[2] + '-' + ds[1] : close };
+  }
+  const pay = txt.match(/Total desta fatura\s*([\d.]+,\d{2})/i);
+  return { bank: 'Itaú', card, close, due, total: tm ? parseVal(tm[1]) : null, toPay: pay ? parseVal(pay[1]) : null, prepaid, items };
+}
+
+const MON = { JAN: 1, FEV: 2, MAR: 3, ABR: 4, MAI: 5, JUN: 6, JUL: 7, AGO: 8, SET: 9, OUT: 10, NOV: 11, DEZ: 12 };
+
+export function parseNubank(lines) {
+  const txt = lines.join('\n');
+  if (!/Nu Pagamentos|Nubank/i.test(txt)) return null;
+  const m = txt.match(/FATURA (\d{2}) ([A-Z]{3}) (\d{4}) EMISS[AÃ]O E ENVIO (\d{2}) ([A-Z]{3}) (\d{4})/);
+  if (!m || !MON[m[2]] || !MON[m[5]]) return null;
+  const due = m[3] + '-' + pad(MON[m[2]]) + '-' + m[1];
+  const cY = +m[6], cM = MON[m[5]], close = m[6] + '-' + pad(cM) + '-' + m[4];
+  let md = false, sub = 0, hasSub = false, card = '';
+  const items = [];
+  for (const l of lines) {
+    if (/^TRANSA[CÇ][OÕ]ES DE/i.test(l)) { md = true; continue; }
+    if (/^Pagamentos( [−-]?R\$ ?[\d.,]+)?$/i.test(l)) { md = false; continue; }
+    if (/ Pagamento em \d{2} [A-Z]{3}/i.test(l)) continue;
+    if (!md) continue;
+    const r = l.match(/^(\d{2}) ([A-Z]{3}) (?:•+ ?(\d{4}) )?(.+?) ([−-])?R\$ ([\d.]+,\d{2})$/);
+    if (r && MON[r[2]]) {
+      const mm = MON[r[2]];
+      if (r[3]) card = r[3];
+      const pdate = yearFor(mm, cY, cM) + '-' + pad(mm) + '-' + r[1];
+      let orig = r[4].trim(), inst = null;
+      const p = orig.match(/\s*-\s*Parcela (\d+)\/(\d+)$/i);
+      if (p) { inst = [+p[1], +p[2]]; orig = orig.slice(0, p.index).trim(); }
+      const neg = !!r[5], val = parseVal(r[6]);
+      const est = orig.match(/^Estorno de "(.*)"$/i);
+      items.push({ pdate, date: inst && inst[0] > 1 ? close : pdate, orig, desc: est ? 'Estorno: ' + clean(est[1]) : clean(orig), amount: neg ? -val : val, inst, info: '', md: 'buy', estOf: est ? est[1] : null });
+      continue;
+    }
+    const h = l.match(/^([A-Za-zÀ-ú .]+) R\$ ([\d.]+,\d{2})$/);
+    if (h) { sub += parseVal(h[2]); hasSub = true; }
+  }
+  // Estorno de compra parcelada: a compra foi cancelada, então não haverá próximas parcelas.
+  for (const e of items.filter(i => i.estOf)) {
+    const c = items.find(i => i.inst && i.orig === e.estOf && Math.abs(i.amount + e.amount) < 0.02);
+    if (c) c.cancelled = true;
+  }
+  // Pagou mais que a fatura anterior: a diferença é adiantamento desta fatura.
+  const ant = txt.match(/Fatura anterior\s*R\$ ?([\d.]+,\d{2})/i), pg = txt.match(/Pagamento recebido\s*[−-]?R\$ ?([\d.]+,\d{2})/i);
+  let prepaid = null;
+  if (ant && pg) {
+    const v = r2(parseVal(pg[1]) - parseVal(ant[1]));
+    const ds = [...txt.matchAll(/Pagamento em (\d{2}) ([A-Z]{3})/g)].pop();
+    if (v > 0.01) prepaid = { amount: v, date: ds && MON[ds[2]] ? yearFor(MON[ds[2]], cY, cM) + '-' + pad(MON[ds[2]]) + '-' + ds[1] : close };
+  }
+  const pay = txt.match(/Total a pagar\s*R\$ ?([\d.]+,\d{2})/i);
+  return { bank: 'Nubank', card, close, due, total: hasSub ? r2(sub) : null, toPay: pay ? parseVal(pay[1]) : null, prepaid, items };
+}
+
+export const PARSERS = [parseNubank, parseItau];
+
+export function parseAny(lines) {
+  for (const P of PARSERS) { const r = P(lines); if (r && r.items.length) return r; }
+  return null;
+}
+
+// Sugestão de categoria / tipo.
+const KW = [
+  [/RECARGAPAY|BANCO ?INTER|PICPAY|\bPIX\b/i, 'Pix no cartão'],
+  [/COMBUST|POSTO|SHELL|IPIRANGA|PETROBRAS|ALLPARK|ESTACION|UBER|AUTOCENTER|AUTO ?PECAS|PNEU|DETRAN/i, 'Transporte'],
+  [/ODONTO|DROGA|FARMA|PANVEL|HOSPITAL|CLINIC|LABORAT|UNIMED/i, 'Saúde'],
+  [/APPLE\.COM|NETFLIX|SPOTIFY|DISNEY|PRIME ?VIDEO|GOOGLE|YOUTUBE|HBO|DEEZER|ICLOUD/i, 'Assinaturas'],
+  [/IFOOD|IFD\*|RESTAUR|LANCH|BURGER|PIZZ|PADARIA/i, 'Restaurantes'],
+  [/SUPERMERC|ATACAD|ASSAI|CARREFOUR|HORTI|DISTRIBUIDORA/i, 'Mercado'],
+  [/VIVO|CLARO|ENEL|NEOENERGIA|CAESB|SABESP|CEMIG/i, 'Contas da casa'],
+  [/SHOPEE|AMAZON|MAGALU|MERCADOLIVRE|ALIEXPRESS|SHEIN/i, 'Compras'],
+];
+const ITAU = { supermercado: 'Mercado', restaurante: 'Restaurantes', 'vestuário': 'Compras', vestuario: 'Compras', health: 'Saúde', 'saúde': 'Saúde', saude: 'Saúde', eletronics: 'Compras', 'eletrônicos': 'Compras', viagem: 'Lazer', turismo: 'Lazer', 'educação': 'Educação', hobby: 'Lazer', 'veículos': 'Transporte', veiculos: 'Transporte' };
+export const mkey = s => String(s).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 12);
+
+// Devolve a escolha inicial no formato do seletor: 'c:Categoria' | 'r:?' | 't:Pessoa' | 'i:Reembolso'
+export function guessChoice(it, rules) {
+  if (it.juros) return 'c:Juros, taxas e impostos';
+  const w = (it.info.split(' ')[0] || '').toLowerCase();
+  const learned = rules && rules[mkey(it.orig)];
+  if (learned) return learned;
+  if (w === 'money' || KW[0][0].test(it.orig)) return 'r:?';
+  const base = it.estOf || it.orig;
+  for (const [re, c] of KW.slice(1)) if (re.test(base)) return 'c:' + c;
+  if (ITAU[w]) return 'c:' + ITAU[w];
+  return 'c:' + (it.md === 'svc' ? 'Contas da casa' : 'Outros');
+}
