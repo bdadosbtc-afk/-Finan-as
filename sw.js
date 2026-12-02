@@ -1,6 +1,6 @@
 // Guarda os arquivos do app para abrir rápido e funcionar sem internet.
 // Os dados ficam no cache do Firestore, não aqui.
-const CACHE = 'financas-v6';
+const CACHE = 'financas-v7';
 const CORE = ['./', 'index.html', 'js/app.js', 'js/calc.js', 'js/pdf.js', 'manifest.webmanifest',
   'vendor/firebase/firebase-app.js', 'vendor/firebase/firebase-auth.js', 'vendor/firebase/firebase-firestore.js',
   'icons/icon-192.png'];

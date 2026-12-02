@@ -271,7 +271,7 @@ function render() {
 
 function filterList(list) {
   const q = S.q.trim().toLowerCase(), ft = S.ft;
-  return list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc) && (!ft || t.type === ft || (ft === 'card' && C.isCard(acct(t.acct)))) && (!q || ((t.desc || '') + ' ' + catOf(t) + ' ' + (t.person || '')).toLowerCase().includes(q)));
+  return list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc) && (!ft || t.type === ft || (ft === 'est' && t.type === 'out' && t.amount < 0) || (ft === 'card' && C.isCard(acct(t.acct)))) && (!q || ((t.desc || '') + ' ' + catOf(t) + ' ' + (t.person || '')).toLowerCase().includes(q)));
 }
 function listHtml(list, dateKey) {
   const f = filterList(list);
@@ -279,7 +279,8 @@ function listHtml(list, dateKey) {
   let tot = '';
   if (filtered && f.length) {
     const sm = C.summarize(f);
-    tot = `<p class="note"><b>${f.length} lançamento${f.length > 1 ? 's' : ''}</b>${sm.exp ? ` · gastos <b>${fmt(sm.exp)}</b>` : ''}${sm.inc ? ` · entradas <b>${fmt(sm.inc)}</b>` : ''}${sm.third ? ` · terceiros ${fmt(sm.third)}` : ''}${sm.roll ? ` · rolagem ${fmt(sm.roll)}` : ''}</p>`;
+    const est = C.r2(-f.filter(t => t.type === 'out' && t.amount < 0).reduce((x, t) => x + t.amount, 0));
+    tot = `<p class="note"><b>${f.length} lançamento${f.length > 1 ? 's' : ''}</b>${est ? ` · estornos <b class="pos">${fmt(est)}</b>` : ''}${sm.exp + est > 0 ? ` · gastos <b>${fmt(sm.exp + est)}</b>` : ''}${est && sm.exp + est > 0 ? ` · líquido <b>${fmt(sm.exp)}</b>` : ''}${sm.inc ? ` · entradas <b>${fmt(sm.inc)}</b>` : ''}${sm.third ? ` · terceiros ${fmt(sm.third)}` : ''}${sm.roll ? ` · rolagem ${fmt(sm.roll)}` : ''}</p>`;
   }
   return tot + txTable(f, dateKey);
 }
@@ -328,7 +329,10 @@ function renderMes() {
       </section>
       <section><h2>Resumo</h2>
         <div class="row"><span>Receitas</span><span class="vl pos">${fmt(s.inc)}</span></div>
-        <div class="row"><span>Meus gastos (com estornos)</span><span class="vl neg">${fmt(s.exp - s.fee)}</span></div>
+        ${(() => { const ls = list.filter(t => !S.fa || t.acct === S.fa); const est = C.r2(-ls.filter(t => t.type === 'out' && t.amount < 0).reduce((x, t) => x + t.amount, 0)); const gross = C.r2(ls.filter(t => t.type === 'out' && t.amount > 0).reduce((x, t) => x + t.amount, 0));
+          return `<div class="row"><span>Compras e contas</span><span class="vl neg">${fmt(gross)}</span></div>
+        <div class="row"><button class="link" data-act="estornos" style="padding:0;text-align:left;color:inherit;min-height:0">Estornos (dinheiro devolvido)</button><span class="vl pos">${est ? '− ' + fmt(est) : fmt(0)}</span></div>
+        <div class="row"><span><b>Meus gastos</b> (compras − estornos)</span><span class="vl neg"><b>${fmt(gross - est)}</b></span></div>`; })()}
         <div class="row"><span>Custo de rolagem (taxas)</span><span class="vl neg">${fmt(s.fee)}</span></div>
         <div class="row"><span>Dívida rolada (não é gasto novo)</span><span class="vl">${fmt(s.roll)}</span></div>
         <div class="row"><span>Gastos de terceiros no seu cartão</span><span class="vl">${fmt(s.third)}</span></div>
@@ -365,7 +369,7 @@ function renderMes() {
 }
 function filterTools() {
   return `<div class="tools"><input type="search" id="q" placeholder="Buscar" value="${esc(S.q)}" aria-label="Buscar">
-    <select id="ft" aria-label="Filtrar"><option value="">Tudo</option>${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}"${S.ft === k ? ' selected' : ''}>${v}</option>`).join('')}<option value="card"${S.ft === 'card' ? ' selected' : ''}>Só cartão</option></select></div>`;
+    <select id="ft" aria-label="Filtrar"><option value="">Tudo</option>${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}"${S.ft === k ? ' selected' : ''}>${v}</option>`).join('')}<option value="card"${S.ft === 'card' ? ' selected' : ''}>Só cartão</option><option value="est"${S.ft === 'est' ? ' selected' : ''}>Só estornos</option></select></div>`;
 }
 function pendingFixed(ym) {
   const prev = C.addMonths(ym, -1);
@@ -377,7 +381,7 @@ function renderAno() {
   const y = curYm().slice(0, 4), rows = [];
   for (let m = 1; m <= 12; m++) {
     const ym = y + '-' + C.pad(m);
-    if (S.mode === 'comp') { const cm = C.compMonth(txArr, ym); const s = S.fc || S.fa ? C.summarize(cm.list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc))) : cm; rows.push({ ym, label: MES3[m - 1], a: s.inc, b: s.exp, n: s.net, roll: s.roll, third: s.third }); }
+    if (S.mode === 'comp') { const cm = C.compMonth(txArr, ym); const fl = cm.list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc)); const s = S.fc || S.fa ? C.summarize(fl) : cm; const est = C.r2(-fl.filter(t => t.type === 'out' && t.amount < 0).reduce((x, t) => x + t.amount, 0)); rows.push({ ym, label: MES3[m - 1], a: s.inc, b: s.exp, n: s.net, roll: s.roll, third: s.third, est }); }
     else { const c = C.cashMonth(txArr, accts(), ym); rows.push({ ym, label: MES3[m - 1], a: c.inTotal, b: c.out, n: c.net }); }
   }
   const tot = rows.reduce((s, r) => ({ a: s.a + r.a, b: s.b + r.b, n: s.n + r.n }), { a: 0, b: 0, n: 0 });
@@ -390,8 +394,8 @@ function renderAno() {
     <div class="fg"><span>Sobra</span><div class="big">${fmt(tot.n)}</div></div><div class="fg"><span>Média de saídas</span><div class="big">${fmt(act.length ? tot.b / act.length : 0)}</div><small>por mês com lançamentos</small></div></div>
     <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Entradas e saídas por mês"></svg></div>
     <div class="leg"><span><i style="background:var(--bink)"></i>Entradas</span><span><i style="background:var(--acc)"></i>Saídas</span><span>- - - Sobra</span></div>`;
-  $('#main').innerHTML = `${S.mode === 'comp' ? filterBar() : ''}<section><h2>Mês a mês${S.mode === 'comp' && (S.fc || S.fa) ? ' · ' + esc([S.fc, S.fa && (acct(S.fa) || {}).name].filter(Boolean).join(' · ')) : ''}</h2><div class="scroll"><table><thead><tr><th>Mês</th><th class="num">Entradas</th><th class="num">Saídas</th><th class="num">Sobra</th>${S.mode === 'comp' ? '<th class="num">Rolado</th><th class="num">Terceiros</th>' : ''}</tr></thead><tbody>
-    ${rows.map(r => `<tr class="tx" data-ym="${r.ym}" tabindex="0"><td>${cap(MES[+r.ym.slice(5) - 1])}</td><td class="num pos">${fmt(r.a)}</td><td class="num neg">${fmt(r.b)}</td><td class="num">${fmt(r.n)}</td>${S.mode === 'comp' ? `<td class="num">${fmt(r.roll)}</td><td class="num">${fmt(r.third)}</td>` : ''}</tr>`).join('')}
+  $('#main').innerHTML = `${S.mode === 'comp' ? filterBar() : ''}<section><h2>Mês a mês${S.mode === 'comp' && (S.fc || S.fa) ? ' · ' + esc([S.fc, S.fa && (acct(S.fa) || {}).name].filter(Boolean).join(' · ')) : ''}</h2><div class="scroll"><table><thead><tr><th>Mês</th><th class="num">Entradas</th><th class="num">Saídas</th><th class="num">Sobra</th>${S.mode === 'comp' ? '<th class="num">Estornos</th><th class="num">Rolado</th><th class="num">Terceiros</th>' : ''}</tr></thead><tbody>
+    ${rows.map(r => `<tr class="tx" data-ym="${r.ym}" tabindex="0"><td>${cap(MES[+r.ym.slice(5) - 1])}</td><td class="num pos">${fmt(r.a)}</td><td class="num neg">${fmt(r.b)}</td><td class="num">${fmt(r.n)}</td>${S.mode === 'comp' ? `<td class="num pos">${fmt(r.est)}</td><td class="num">${fmt(r.roll)}</td><td class="num">${fmt(r.third)}</td>` : ''}</tr>`).join('')}
     </tbody></table></div><p class="note">Toque num mês para abrir os lançamentos dele.</p></section>`;
   chart(() => bars($('#chart'), rows));
 }
@@ -805,6 +809,7 @@ document.addEventListener('click', e => {
   if (el.dataset.delacct) { S.cfg.accounts = accts().filter(a => a.id !== el.dataset.delacct); saveCfg(true); render(); return; }
   const act = el.dataset.act;
   if (act === 'pdf') $('#pdfIn').click();
+  else if (act === 'estornos') { S.ft = 'est'; render(); const l = $('#list'); if (l) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   else if (act === 'clearf') { S.fc = ''; S.fa = ''; render(); }
   else if (act === 'impclose') { S.imp = null; pdfBuf = null; render(); }
   else if (act === 'impgo') doImport();
