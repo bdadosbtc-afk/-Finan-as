@@ -460,7 +460,7 @@ function renderMes() {
       <section><h2>Resumo</h2>
         ${detLink('Receitas', s.inc, 'pos', 'c-inc')}
         ${(() => { const ls = list.filter(t => !S.fa || t.acct === S.fa); const est = C.r2(-ls.filter(t => t.type === 'out' && t.amount < 0).reduce((x, t) => x + t.amount, 0)); const gross = C.r2(ls.filter(t => t.type === 'out' && t.amount > 0).reduce((x, t) => x + t.amount, 0));
-          return detLink('Compras e contas', gross, 'neg', 'r-gross') + detLink('Estornos (dinheiro devolvido)', est, 'pos', 'r-est') + detLink('<b>Meus gastos</b> (compras − estornos)', C.r2(gross - est), 'neg', 'r-exp'); })()}
+          return est ? detLink('Compras e contas', gross, 'neg', 'r-gross') + detLink('− Estornos (dinheiro devolvido)', est, 'pos', 'r-est') + detLink('<b>= Meus gastos</b>', C.r2(gross - est), 'neg', 'r-exp') : detLink('<b>Meus gastos</b>', gross, 'neg', 'r-exp'); })()}
         ${detLink('Custo de rolagem (taxas)', s.fee, 'neg', 'r-fee')}
         ${detLink('Dívida rolada (não é gasto novo)', s.roll, '', 'r-roll')}
         ${detLink('Gastos de terceiros no seu cartão', s.third, '', 'r-third')}
