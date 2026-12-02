@@ -330,10 +330,49 @@ export function parseNubankConta(lines) {
     balance: sal ? { value: parseVal(sal[1]), date: fim || ds[ds.length - 1] } : null, check, items: out };
 }
 
-export const PARSERS = [parseNubankConta, parseNubank, parseItauConta, parseItau, parseAlelo];
+// Demonstrativo de parcelas de financiamento (Itaú veículos).
+export function parseFinanc(lines) {
+  const txt = lines.join('\n');
+  if (!/Demonstrativo de Parcelas/i.test(txt) || !/Financiamento/i.test(txt)) return null;
+  const g = re => (txt.match(re) || [])[1];
+  const contrato = g(/contrato\s+(\d+)/i) || '';
+  const total = +g(/Total de Parcelas:\s*(\d+)/i), paid = +g(/Parcelas Pagas:\s*(\d+)/i);
+  const pct = re => { const v = g(re); return v ? parseFloat(v.replace(',', '.')) : null; };
+  const saldoM = txt.match(/saldo em aberto em (\d{2})\/(\d{2})\/(\d{4}).*?R\$\s*([\d.]+,\d{2})/i);
+  const NUM = /[\d.]+,\d{2}/g;
+  const rows = [];
+  let on = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^SALDO EM ABERTO/i.test(l)) { on = true; continue; }
+    if (!on) continue;
+    if (/^Resumo/i.test(l)) break;
+    const r = l.match(/^(\d{1,3})\s+(\d{2})\/(\d{2})\/(\d{2})\s+\d{2}\/\d{2}\/\d{2}\s/);
+    if (!r) continue;
+    const n1 = (l.slice(r[0].length).match(NUM) || []).map(parseVal);
+    const n2 = ((lines[i + 1] || '').match(NUM) || []).map(parseVal);
+    if (n1.length < 3) continue;
+    const parc = r2(n1[0] + n1[1]);
+    const k = n2.findIndex(v => Math.abs(v - parc) < 0.02);
+    if (k >= 0) n2.splice(k, 1);
+    const rest = n1.slice(3).concat(n2);
+    rows.push({ n: +r[1], due: '20' + r[4] + '-' + r[3] + '-' + r[2], parc, amort: n1[0], juros: n1[1], vp: rest[0] ?? null });
+  }
+  if (!rows.length) return null;
+  const last = rows[rows.length - 1];
+  return {
+    loan: true, bank: 'Itaú', name: 'Financiamento do veículo', contrato, total, paid, parcela: rows[0].parc,
+    rateM: pct(/Contratual Mensal[^\d]*([\d.,]+)%/i), rateA: pct(/Contratual Anual[^\d]*([\d.,]+)%/i), rateEff: pct(/Anual efetiva[^\d]*([\d.,]+)%/i),
+    saldo: saldoM ? parseVal(saldoM[4]) : r2(rows.reduce((x, r) => x + (r.vp || 0), 0)),
+    date: saldoM ? `${saldoM[3]}-${saldoM[2]}-${saldoM[1]}` : null, end: last.due, dueDay: +rows[0].due.slice(8, 10),
+    rows: rows.map(r => ({ n: r.n, due: r.due, vp: r.vp })), items: [],
+  };
+}
+
+export const PARSERS = [parseFinanc, parseNubankConta, parseNubank, parseItauConta, parseItau, parseAlelo];
 
 export function parseAny(lines) {
-  for (const P of PARSERS) { const r = P(lines); if (r && r.items.length) return r; }
+  for (const P of PARSERS) { const r = P(lines); if (r && (r.items.length || r.loan)) return r; }
   return null;
 }
 

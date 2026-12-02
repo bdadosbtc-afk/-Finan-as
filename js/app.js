@@ -47,7 +47,7 @@ const cleanObj = o => JSON.parse(JSON.stringify(o));
 function normCfg(c) {
   return {
     accounts: Array.isArray(c && c.accounts) && c.accounts.length ? c.accounts : DEFAULT_ACCTS,
-    budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {},
+    budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {}, loans: (c && c.loans) || [],
   };
 }
 
@@ -255,7 +255,9 @@ function txFor(ym) {
   if (ym < cur) return txArr;
   const proj = [];
   for (let m = cur; m <= ym; m = C.addMonths(m, 1)) proj.push(...C.projectFixed(txArr, accts(), m));
-  return proj.length ? txArr.concat(proj) : txArr;
+  const lend = (S.cfg.loans || []).map(l => l.end).sort().pop();
+  const ok = proj.filter(t => !(lend && t.date > lend && /FINANC/i.test((t.orig || '') + ' ' + (t.desc || ''))));
+  return ok.length ? txArr.concat(ok) : txArr;
 }
 const sumAmt = l => C.r2(l.reduce((x, t) => x + (+t.amount || 0), 0));
 function detRow(label, v, cls = '', strong) { return `<div class="row"><span>${strong ? '<b>' + label + '</b>' : label}</span><span class="vl ${cls}">${strong ? '<b>' + fmt(v) + '</b>' : fmt(v)}</span></div>`; }
@@ -522,6 +524,7 @@ function renderDiv() {
       <table><thead><tr><th>Mês</th><th class="num">Rolado</th><th class="num">Taxas</th></tr></thead><tbody>${rs.rows.map(r => `<tr><td>${cap(MES3[+r.ym.slice(5) - 1])}</td><td class="num">${fmt(r.total)}</td><td class="num neg">${fmt(r.fee)}</td></tr>`).join('')}</tbody></table>
       ${rs.feeRate != null ? `<p class="note">Sua taxa média de rolagem: ${(rs.feeRate * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% por operação.</p>` : ''}
     </section></div>
+    ${loansHtml()}
     <section><h2>Quem me deve</h2>
       ${ppl.length ? `<div class="cards">${ppl.map(p => `<div class="card"><h3>${esc(p.name)}</h3>
         <div class="row"><span>Lançado no seu cartão</span><span class="vl">${fmt(p.charged)}</span></div>
@@ -531,6 +534,38 @@ function renderDiv() {
         <button data-recv="${esc(p.name)}" style="margin-top:8px">Registrar recebimento</button></div>`).join('')}</div>` : '<div class="empty">Quando alguém usar seu cartão, lance como "De terceiro". O valor sai dos seus gastos e aparece aqui como dívida da pessoa.</div>'}
     </section>`;
   chart(() => bars($('#chart'), rs.rows.map(r => ({ label: MES3[+r.ym.slice(5) - 1], b: r.total })), { line: false }));
+}
+
+function loanSim(L, cash) {
+  // antecipar das últimas parcelas para trás (as mais baratas)
+  const open = L.rows.filter(r => r.due > today() && r.vp != null).slice().reverse();
+  let used = 0, n = 0, saved = 0;
+  for (const r of open) { if (used + r.vp > cash + 0.005) break; used += r.vp; n++; saved += L.parcela - r.vp; }
+  return { n, used: C.r2(used), saved: C.r2(saved), endNew: open[n] ? open[n].due : null };
+}
+function loansHtml() {
+  const ls = S.cfg.loans || [];
+  if (!ls.length) return '';
+  return `<section><h2>Financiamentos</h2>${ls.map(L => {
+    const left = L.rows.filter(r => r.due > today()), rest = C.r2(left.length * L.parcela);
+    const saldo = C.r2(left.reduce((x, r) => x + (r.vp || 0), 0));
+    const tail = left.slice(-4).reverse();
+    const v = S.loanCash && S.loanCash[L.id];
+    const sim = v ? loanSim(L, v) : null;
+    const cards = (S.cfg.accounts || []).filter(a => C.isCard(a) && a.rateRot).map(a => a.rateRot);
+    return `<div class="card"><h3>${esc(L.name)}</h3>
+      ${detRow('Saldo para quitar', saldo, 'neg', true)}
+      ${detRow(`Faltam ${left.length} parcelas de ${fmt(L.parcela)}`, rest)}
+      ${detRow('Juros embutidos que você ainda vai pagar', C.r2(rest - saldo), 'neg')}
+      <p class="note">Última parcela em ${dBrY(L.end)} · juros ${String(L.rateM).replace('.', ',')}% ao mês. Saldo calculado em ${L.date ? dBr(L.date) : 'importação'}; importe o demonstrativo de novo de vez em quando para atualizar.</p>
+      <h3 style="margin-top:14px">Antecipar parcelas</h3>
+      <p class="note">Antecipando as últimas parcelas você paga bem menos que o valor delas:</p>
+      ${tail.map(r => `<div class="row"><span>Parcela ${r.n} (${dBr(r.due)}/${r.due.slice(2, 4)})</span><span class="vl">paga <b>${fmt(r.vp)}</b> em vez de ${fmt(L.parcela)}</span></div>`).join('')}
+      <div class="tools" style="margin-top:10px"><label style="flex:1">Quanto você teria para antecipar?<input data-loancash="${esc(L.id)}" inputmode="decimal" placeholder="ex.: 2.000" value="${v ? esc(v.toLocaleString('pt-BR')) : ''}"></label></div>
+      ${sim ? (sim.n ? `<p><b>Com ${fmt(v)}:</b> quita ${sim.n} parcela${sim.n > 1 ? 's' : ''} do fim pagando ${fmt(sim.used)} e economiza <b class="pos">${fmt(sim.saved)}</b> de juros. O financiamento termina ${sim.endNew ? 'em ' + dBrY(sim.endNew) : 'hoje'} em vez de ${dBrY(L.end)}.</p>` : `<p class="note">Esse valor não cobre nem a última parcela (${fmt(tail[0] ? tail[0].vp : 0)}).</p>`) : ''}
+      ${cards.length && Math.max(...cards) > L.rateM ? `<p class="note">Atenção: o rotativo do cartão (${Math.max(...cards).toLocaleString('pt-BR')}% ao mês) é bem mais caro que este financiamento (${String(L.rateM).replace('.', ',')}%). Se tiver dívida no cartão ou rolagem, quite isso antes de antecipar o carro.</p>` : ''}
+    </div>`;
+  }).join('')}</section>`;
 }
 
 function renderMais() {
@@ -546,7 +581,7 @@ function renderMais() {
     <div class="tools"><input id="cashVal" inputmode="decimal" placeholder="0,00" value="${S.cfg.cash ? esc((+S.cfg.cash.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" style="width:10em"><button data-act="savecash">Salvar</button><span class="note">${S.cfg.cash ? 'em ' + dBrY(S.cfg.cash.date) : ''}</span></div>
     <h2 style="margin-top:28px">Importar</h2>
     <div class="tools"><button class="go" data-act="pdf">Importar fatura (PDF)</button></div>
-    <p class="note">Faturas do Itaú e do Nubank, extratos das contas Itaú e Nubank e do Alelo. A leitura acontece no seu aparelho; o PDF não é enviado para lugar nenhum.</p>
+    <p class="note">Faturas do Itaú e do Nubank, extratos das contas Itaú e Nubank, do Alelo e demonstrativo do financiamento. A leitura acontece no seu aparelho; o PDF não é enviado para lugar nenhum.</p>
     <details><summary>Colar CSV (da página antiga do Claude ou de planilha)</summary>
       <p class="note">Aceita o "Copiar CSV de tudo" da página antiga, ou linhas <b>data;descrição;valor;categoria</b> (valor negativo = despesa).</p>
       <label>Cartão para os lançamentos "Crédito"<select id="csvCard">${accts().filter(C.isCard).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
@@ -582,6 +617,7 @@ async function openPdf(password) {
     const f = parseAny(lines);
     if (!f) { S.imp = { error: 'Não reconheci lançamentos neste PDF. Por enquanto a leitura funciona com faturas do Itaú e do Nubank, extratos das contas Itaú e Nubank e do Alelo.' }; return render(); }
     const match = accts().find(a => (f.acctType ? a.type === f.acctType : C.isCard(a)) && a.name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(f.bank.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')));
+    if (f.loan) { S.imp = { loan: f }; return render(); }
     const byBank = accts().find(a => a.bank === f.bank && (f.acctType ? a.type === f.acctType : C.isCard(a)));
     const same = f.acctType ? accts().filter(a => a.type === f.acctType && !a.bank) : [];
     S.imp = { f, acct: byBank ? byBank.id : match ? match.id : same.length === 1 ? same[0].id : '', items: [] };
@@ -637,6 +673,18 @@ function renderImport() {
   $('#hero').innerHTML = `<h1>Importar fatura</h1><p class="sub">${I.f ? (I.f.statement ? `Extrato ${esc(I.f.bank)} · ${dBrY(I.f.from)} a ${dBrY(I.f.to)}` : `${esc(I.f.bank)} · vence ${dBrY(I.f.due)}`) : 'PDF do Itaú, Nubank ou Alelo'}</p>`;
   if (I.loading) { $('#main').innerHTML = `<p>${esc(I.msg)}</p>`; return; }
   if (I.error) { $('#main').innerHTML = `<div class="alert warn"><b class="t">${esc(I.error)}</b></div><div class="tools"><button data-act="impclose">Voltar</button><button data-act="pdf">Escolher outro PDF</button></div>`; return; }
+  if (I.loan) {
+    const L = I.loan, rest = C.r2(L.rows.length * L.parcela);
+    $('#hero').innerHTML = `<h1>Importar financiamento</h1><p class="sub">${esc(L.name)} · contrato ${esc(L.contrato)}</p>`;
+    $('#main').innerHTML = `<div class="card">
+      ${detRow('Saldo para quitar hoje', L.saldo, 'neg', true)}
+      ${detRow(`Faltam ${L.rows.length} parcelas de ${fmt(L.parcela)} (até ${dBrY(L.end)})`, rest)}
+      ${detRow('Juros que ainda vai pagar se for até o fim', C.r2(rest - L.saldo), 'neg')}
+      <p class="note">Juros de ${String(L.rateM).replace('.', ',')}% ao mês (${String(L.rateA).replace('.', ',')}% ao ano). Pagas: ${L.paid} de ${L.total}.</p></div>
+      <div class="tools" style="margin-top:16px"><button class="go" data-act="loansave">Salvar financiamento</button><button data-act="impclose">Cancelar</button></div>
+      <p class="note">As parcelas mensais continuam vindo do extrato do banco (débito automático). Isto aqui guarda o saldo devedor e o quanto custa antecipar cada parcela.</p>`;
+    return;
+  }
   if (I.password) {
     $('#main').innerHTML = `<div class="card"><h3>Este PDF tem senha</h3><p class="note">Digite a senha da fatura. Ela é usada só aqui no seu aparelho.</p>
       <div class="tools"><input id="pw" type="password" placeholder="Senha" style="width:14em"><button class="go" data-act="pw">Abrir</button><button data-act="impclose">Cancelar</button></div>${I.wrong ? '<p class="neg">Senha incorreta.</p>' : ''}</div>`;
@@ -907,6 +955,12 @@ document.addEventListener('click', e => {
   if (act === 'pdf') $('#pdfIn').click();
   else if (act === 'estornos') { S.ft = 'est'; render(); const l = $('#list'); if (l) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   else if (act === 'clearf') { S.fc = ''; S.fa = ''; render(); }
+  else if (act === 'loansave') {
+    const L = S.imp.loan, id = 'l_' + (L.contrato || C.hash(L.name));
+    const { items, loan, ...rest } = L;
+    S.cfg.loans = [...(S.cfg.loans || []).filter(x => x.id !== id), { ...rest, id }];
+    saveCfg(true); S.imp = null; location.hash = '#dividas'; toast('Financiamento salvo'); render();
+  }
   else if (act === 'impclose') { S.imp = null; pdfBuf = null; render(); }
   else if (act === 'impgo') doImport();
   else if (act === 'pw') openPdf($('#pw').value);
@@ -934,6 +988,7 @@ document.addEventListener('change', e => {
   else if (t.id === 'fc') { S.fc = t.value; render(); }
   else if (t.id === 'fa') { S.fa = t.value; render(); }
   else if (t.dataset.bud) { const v = C.parseVal(t.value); if (v > 0) S.cfg.budgets[t.dataset.bud] = v; else delete S.cfg.budgets[t.dataset.bud]; saveCfg(); render(); }
+  else if (t.dataset.loancash) { const v = C.parseVal(t.value); S.loanCash = { ...(S.loanCash || {}), [t.dataset.loancash]: v > 0 ? v : 0 }; render(); }
   else if (t.dataset.pi) { S.imp.items[+t.dataset.pi].on = t.checked; renderImport(); }
   else if (t.dataset.pc) { const it = S.imp.items[+t.dataset.pc], wasX = it.choice.startsWith('x:'), isX = t.value.startsWith('x:'); it.choice = t.value; if (isX) it.on = false; else if (wasX && !it.dup) it.on = true; renderImport(); }
   else if (t.id === 'impAcct') {
