@@ -236,7 +236,7 @@ function alertsHtml(only) {
         : `<p class="note">Receitas previstas: ${fmt(a.income)} + saldo em conta ${fmt(a.bal)} (<button class="link" data-act="cash">atualizar</button>).</p>`;
       h.push(`<div class="alert ${a.level}"><b class="t">${a.gap > 0 ? `Faltam ${fmt(a.gap)} para as faturas dos próximos dias` : `Faturas dos próximos dias: ${fmt(a.need)} — dá para pagar`}</b>
         <ul>${a.bills.map(b => `<li>${esc(b.name)} vence ${dBr(b.due)}: ${fmt(b.cash)}${b.rolled > 0 ? ` (${fmt(b.rolled)} já pagos antes)` : ''}</li>`).join('')}</ul>${have}
-        ${a.gap > 0 && opts.length ? `<p class="note" style="margin-bottom:0">Saídas, da mais barata para a mais cara (juros ao mês): ${opts.map(o => `${esc(o.label)} ${o.rate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`).join(' · ')}.</p>` : ''}</div>`);
+        ${a.gap > 0 && opts.length ? `<p class="note" style="margin-bottom:0">Se não der para pagar tudo, as opções da mais barata para a mais cara (juros ao mês): ${opts.map(o => `${esc(o.label)} ${o.rate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`).join(' · ')}.</p>` : ''}</div>`);
     } else if (a.kind === 'limit') {
       h.push(`<div class="alert warn"><b class="t">${esc(a.name)} com ${Math.round(a.pct * 100)}% do limite usado</b><span class="note">${fmt(a.used)} de ${fmt(a.limit)}, contando parcelas futuras. Quase sem espaço para novas compras ou rolagens.</span></div>`);
     } else if (a.kind === 'streak') {
@@ -439,8 +439,8 @@ function renderMes() {
       <p class="sub">${top && s.exp > 0 ? `Maior gasto: ${esc(top[0])}, ${fmt(top[1])} (${Math.round(top[1] / s.exp * 100)}% dos seus gastos).` : 'Visão por data da compra: mostra onde o dinheiro foi.'}</p>
       <div class="figs">
         <div class="fg" data-fig="c-inc" role="button" tabindex="0"><span>Entradas</span><div class="big">${fmt(s.inc)}</div><small>receitas do mês</small></div>
-        <div class="fg" data-fig="c-exp" role="button" tabindex="0"><span>Meus gastos</span><div class="big">${fmt(s.exp)}</div><small>${p.exp ? (s.exp >= p.exp ? '+' : '−') + Math.abs(Math.round((s.exp / p.exp - 1) * 100)) + '% vs ' + mName(C.addMonths(ym, -1)) : 'sem terceiros nem rolagem'}</small></div>
-        <div class="fg" data-fig="c-net" role="button" tabindex="0"><span>Sobrou</span><div class="big">${fmt(s.net)}</div><small>${s.inc ? 'guardou ' + Math.round(s.net / s.inc * 100) + '% da renda' : 'sem receitas no mês'}</small></div>
+        <div class="fg" data-fig="c-exp" role="button" tabindex="0"><span>Meus gastos</span><div class="big">${fmt(s.exp)}</div><small>${p.exp && p.list.filter(t => t.type === 'out').length >= 10 ? (s.exp >= p.exp ? '+' : '−') + Math.abs(Math.round((s.exp / p.exp - 1) * 100)) + '% que em ' + mName(C.addMonths(ym, -1)) : 'sem terceiros nem rolagem'}</small></div>
+        <div class="fg" data-fig="c-net" role="button" tabindex="0"><span>${s.net >= 0 ? 'Sobrou' : 'Faltou'}</span><div class="big">${fmt(Math.abs(s.net))}</div><small>${!s.inc ? 'sem receitas no mês' : s.net >= 0 ? 'guardou ' + Math.round(s.net / s.inc * 100) + '% da renda' : 'gastou ' + Math.round(-s.net / s.inc * 100) + '% a mais que a renda'}</small></div>
         <div class="fg" data-fig="c-fora" role="button" tabindex="0"><span>Fora dos seus gastos</span><div class="big">${fmt(s.roll + s.third)}</div><small>rolagem ${fmt0(s.roll)} · terceiros ${fmt0(s.third)}</small></div>
       </div>
       <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Saldo do mês dia a dia"></svg></div>
@@ -451,7 +451,7 @@ function renderMes() {
     $('#main').innerHTML = `${alertsHtml()}
       ${filterBar()}
       <div class="grid"><section><h2>Gastos por categoria${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
-      <p class="note" style="margin-top:-6px">Toque no nome da categoria para ver só os lançamentos dela. Limite mensal é opcional; passou, fica laranja.</p>
+      <p class="note" style="margin-top:-6px">Toque no nome da categoria para ver só os lançamentos dela. Limite mensal é opcional; se passar, a barra fica vermelha.</p>
       ${Object.entries(CAT_GROUPS).map(([k, v]) => { const t = v.reduce((a, c) => a + (g[c] || 0), 0); return t ? `<div class="row grp"><button class="link" data-cat="${esc(k)}">${esc(k)} (${v.join(' + ')})</button><span class="vl"><b>${fmt(t)}</b></span></div>` : ''; }).join('')}
       ${(() => { const th = list.filter(t => t.type === 'third' && (!S.fa || t.acct === S.fa)); const v = sumAmt(th); return v ? `<div class="row${S.fc === 'Gastos de terceiros' ? ' sel' : ''}"><button class="link" data-cat="Gastos de terceiros">Gastos de terceiros</button><span class="vl">${fmt(v)}</span><div class="bd"><span>No seu cartão, mas não entra nos seus gastos (${[...new Set(th.map(t => t.person).filter(Boolean))].map(esc).join(', ') || 'sem nome'})</span></div></div>` : ''; })()}
       ${names.length ? names.map(n => { const v = g[n] || 0, b = S.cfg.budgets[n] || 0, over = b && v > b, w = Math.max(0, b ? Math.min(100, v / b * 100) : v / mx * 100);
@@ -479,9 +479,9 @@ function renderMes() {
     $('#hero').innerHTML = `<h1>${c.out || c.inTotal ? (c.net >= 0 ? `Sobram ${fmt(c.net)} na conta em ${mn}` : `Faltam ${fmt(-c.net)} na conta em ${mn}`) : `Nada entra nem sai em ${mn} ainda`}</h1>
       <p class="sub">Visão por pagamento: cada compra no cartão aparece no mês em que a fatura vence.</p>
       <div class="figs">
-        <div class="fg" data-fig="k-in" role="button" tabindex="0"><span>Entra na conta</span><div class="big">${fmt(c.inTotal)}</div><small>receitas ${fmt0(c.inflow)} · terceiros ${fmt0(c.recv)}</small></div>
+        <div class="fg" data-fig="k-in" role="button" tabindex="0"><span>Entra na conta</span><div class="big">${fmt(c.inTotal)}</div><small>${c.recv ? `receitas ${fmt0(c.inflow)} · de terceiros ${fmt0(c.recv)}` : 'receitas do mês'}</small></div>
         <div class="fg" data-fig="k-out" role="button" tabindex="0"><span>Sai da conta</span><div class="big">${fmt(c.out)}</div><small>faturas + débito/Pix</small></div>
-        <div class="fg" data-fig="k-net" role="button" tabindex="0"><span>Sobra</span><div class="big">${fmt(c.net)}</div><small>entra − sai</small></div>
+        <div class="fg" data-fig="k-net" role="button" tabindex="0"><span>${c.net >= 0 ? 'Sobra' : 'Falta'}</span><div class="big">${fmt(Math.abs(c.net))}</div><small>entra − sai</small></div>
         <div class="fg" data-fig="k-fat" role="button" tabindex="0"><span>Faturas</span><div class="big">${fmt(c.outFat)}</div><small>${c.faturas.length} vencendo no mês</small></div>
       </div>`;
     $('#main').innerHTML = `${alertsHtml(['bills'])}${filterBar()}
@@ -542,7 +542,7 @@ function renderAno() {
   $('#hero').innerHTML = `<h1>${fl ? `${esc(fl)} em ${y}: ${fmt(tot.b)}` : act.length ? (tot.n >= 0 ? `${y}: sobraram ${fmt(tot.n)}` : `${y}: faltaram ${fmt(-tot.n)}`) : `Nada lançado em ${y}`}</h1>
     <p class="sub">${worst && worst.n < 0 ? `Mês mais apertado: ${MES[+worst.ym.slice(5) - 1]} (${fmt(worst.n)}).` : S.mode === 'comp' ? 'Por data da compra.' : 'Por data de pagamento (caixa).'}</p>
     <div class="figs"><div class="fg"><span>Entradas</span><div class="big">${fmt(tot.a)}</div></div><div class="fg"><span>${S.mode === 'comp' ? 'Meus gastos' : 'Saiu da conta'}</span><div class="big">${fmt(tot.b)}</div></div>
-    <div class="fg"><span>Sobra</span><div class="big">${fmt(tot.n)}</div></div><div class="fg"><span>Média de saídas</span><div class="big">${fmt(act.length ? tot.b / act.length : 0)}</div><small>por mês com lançamentos</small></div></div>
+    <div class="fg"><span>${tot.n >= 0 ? 'Sobra' : 'Falta'}</span><div class="big">${fmt(Math.abs(tot.n))}</div></div><div class="fg"><span>${S.mode === 'comp' ? 'Média de gastos' : 'Média de saídas'}</span><div class="big">${fmt(act.length ? tot.b / act.length : 0)}</div><small>por mês com lançamentos</small></div></div>
     <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Entradas e saídas por mês"></svg></div>
     <div class="leg"><span><i style="background:var(--bink)"></i>Entradas</span><span><i style="background:var(--acc)"></i>Saídas</span><span>- - - Sobra</span></div>`;
   $('#main').innerHTML = `${S.mode === 'comp' ? filterBar() : ''}<section><h2>Mês a mês${S.mode === 'comp' && (S.fc || S.fa) ? ' · ' + esc([S.fc, S.fa && (acct(S.fa) || {}).name].filter(Boolean).join(' · ')) : ''}</h2><div class="scroll"><table><thead><tr><th>Mês</th><th class="num">Entradas</th><th class="num">Saídas</th><th class="num">Sobra</th>${S.mode === 'comp' ? '<th class="num">Estornos</th><th class="num">Rolado</th><th class="num">Terceiros</th>' : ''}</tr></thead><tbody>
@@ -556,7 +556,7 @@ function renderProx() {
   const f = C.forecast(txArr, accts(), from, 6);
   const neg = f.rows.filter(r => r.estimate < 0);
   $('#hero').innerHTML = `<h1>${neg.length ? `${neg.length} dos próximos 6 meses no vermelho` : 'Próximos 6 meses no azul'}</h1>
-    <p class="sub">O que já está comprometido (faturas, parcelas e fixos) contra o que vai entrar. Estimativa inclui seus gastos variáveis médios (${fmt(f.avg)}/mês).</p>
+    <p class="sub">O que já está comprometido (faturas, parcelas e fixos) contra o que vai entrar. A sobra estimada já desconta seus gastos do dia a dia (mercado, restaurante etc.), pela média de ${fmt(f.avg)}/mês.</p>
     <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Previsão dos próximos meses"></svg></div>
     <div class="leg"><span><i style="background:var(--bink)"></i>Vai entrar</span><span><i style="background:var(--acc)"></i>Já comprometido</span><span>- - - Sobra estimada</span></div>`;
   $('#main').innerHTML = `${alertsHtml(['bills'])}<div class="cards">${f.rows.map((r, k) => `<div class="card">
@@ -565,8 +565,8 @@ function renderProx() {
       <div class="row"><span>Já comprometido</span><span class="vl neg">${fmt(r.out)}</span></div>
       ${r.faturas.map(x => `<div class="row note"><span>· ${esc(x.name)} vence ${dBr(x.due)}${x.planned ? ` (parcelas ${fmt0(x.planned)})` : ''}</span><span class="vl">${fmt(x.cash)}</span></div>`).join('')}
       ${r.fixedOut ? `<div class="row note"><span>· Fixos fora do cartão</span><span class="vl">${fmt(r.fixedOut)}</span></div>` : ''}
-      <div class="row"><span>Sobra antes dos gastos variáveis</span><span class="vl">${fmt(r.net)}</span></div>
-      ${k ? `<div class="row"><b>Estimativa final</b><span class="vl ${r.estimate < 0 ? 'neg' : 'pos'}"><b>${fmt(r.estimate)}</b></span></div>` : '<p class="note">Mês atual: só o que já está lançado.</p>'}
+      <div class="row"><span>${r.net >= 0 ? 'Sobra' : 'Falta'} antes do dia a dia</span><span class="vl">${fmt(Math.abs(r.net))}</span></div>
+      ${k ? `<div class="row"><b>${r.estimate >= 0 ? 'Sobra' : 'Falta'} estimada, já com o dia a dia</b><span class="vl ${r.estimate < 0 ? 'neg' : 'pos'}"><b>${fmt(Math.abs(r.estimate))}</b></span></div>` : '<p class="note">Mês atual: só o que já está lançado.</p>'}
     </div>`).join('')}</div>
     <p class="note">Receitas fixas (como salário) entram na previsão quando marcadas como "Repete todo mês". Parcelas futuras aparecem depois que você importa a fatura em que elas começaram.</p>`;
   chart(() => bars($('#chart'), f.rows.map(r => ({ label: MES3[+r.ym.slice(5) - 1], a: r.inTotal, b: r.out, n: r.estimate }))));
@@ -590,7 +590,7 @@ function renderDiv() {
       <p class="note">Conta tudo que está em faturas que ainda não venceram, inclusive parcelas futuras. Pode diferir um pouco do app do banco.</p>
     </section><section><h2>Rolagens</h2>
       ${noDest.length ? `<div class="alert warn"><b class="t">${noDest.length} rolage${noDest.length > 1 ? 'ns' : 'm'} sem destino</b><span class="note">Diga o que cada uma pagou (fatura de qual cartão ou boleto) para o fluxo de caixa ficar certo.</span><ul>${noDest.slice(0, 6).map(t => `<li><button class="link" style="text-align:left;min-height:0;padding:4px 0" data-edit="${esc(t.id)}">${dBr(t.date)} · ${esc(t.desc)} · ${fmt(t.amount)}</button></li>`).join('')}</ul></div>` : ''}
-      ${noFee.length ? `<p class="note">${noFee.length} rolage${noFee.length > 1 ? 'ns estão' : 'm está'} sem a taxa informada. Edite e preencha "Quanto chegou do outro lado" para o app calcular o custo.</p>` : ''}
+      ${noFee.length ? `<p class="note">${noFee.length} rolage${noFee.length > 1 ? 'ns estão' : 'm está'} sem a taxa informada. Edite e preencha "Quanto caiu de fato" para o app calcular o custo.</p>` : ''}
       <table><thead><tr><th>Mês</th><th class="num">Rolado</th><th class="num">Taxas</th></tr></thead><tbody>${rs.rows.map(r => `<tr><td>${cap(MES3[+r.ym.slice(5) - 1])}</td><td class="num">${fmt(r.total)}</td><td class="num neg">${fmt(r.fee)}</td></tr>`).join('')}</tbody></table>
       ${rs.feeRate != null ? `<p class="note">Sua taxa média de rolagem: ${(rs.feeRate * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% por operação.</p>` : ''}
     </section></div>
@@ -601,7 +601,7 @@ function renderDiv() {
         <div class="row"><span>Já te pagou</span><span class="vl pos">${fmt(p.received)}</span></div>
         <div class="row"><b>Deve hoje</b><span class="vl ${p.owes > 0 ? 'neg' : ''}"><b>${fmt(p.owes)}</b></span></div>
         ${p.planned ? `<div class="row"><span>Parcelas que ainda vão cair</span><span class="vl">${fmt(p.planned)}</span></div><p class="note">${p.next.slice(0, 4).map(t => `${dBr(t.payDate)} ${fmt(t.amount)}`).join(' · ')}</p>` : ''}
-        <button data-recv="${esc(p.name)}" style="margin-top:8px">Registrar recebimento</button></div>`).join('')}</div>` : '<div class="empty">Quando alguém usar seu cartão, lance como "De terceiro". O valor sai dos seus gastos e aparece aqui como dívida da pessoa.</div>'}
+        <button data-recv="${esc(p.name)}" style="margin-top:8px">Registrar recebimento</button></div>`).join('')}</div>` : '<div class="empty">Quando alguém usar seu cartão, lance como "Gasto de outra pessoa". O valor sai dos seus gastos e aparece aqui como dívida da pessoa.</div>'}
     </section>`;
   chart(() => bars($('#chart'), rs.rows.map(r => ({ label: MES3[+r.ym.slice(5) - 1], b: r.total })), { line: false }));
 }
@@ -651,8 +651,8 @@ function renderMais() {
     <div class="tools"><input id="cashVal" inputmode="decimal" placeholder="0,00" value="${S.cfg.cash ? esc((+S.cfg.cash.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" style="width:10em"><button data-act="savecash">Salvar</button><span class="note">${S.cfg.cash ? 'em ' + dBrY(S.cfg.cash.date) : ''}</span></div>
     <h2 style="margin-top:28px">Importar</h2>
     <div class="tools"><button class="go" data-act="pdf">Importar fatura (PDF)</button></div>
-    <p class="note">Faturas do Itaú e do Nubank, extratos das contas Itaú e Nubank, do Alelo e demonstrativo do financiamento. A leitura acontece no seu aparelho; o PDF não é enviado para lugar nenhum.</p>
-    <details><summary>Colar CSV (da página antiga do Claude ou de planilha)</summary>
+    <p class="note">Faturas do Itaú, Nubank e Inter, extratos das contas Itaú e Nubank, do Alelo e demonstrativo do financiamento. A leitura acontece no seu aparelho; o PDF não é enviado para lugar nenhum.</p>
+    <details><summary>Colar CSV (de planilha)</summary>
       <p class="note">Aceita o "Copiar CSV de tudo" da página antiga, ou linhas <b>data;descrição;valor;categoria</b> (valor negativo = despesa).</p>
       <label>Cartão para os lançamentos "Crédito"<select id="csvCard">${accts().filter(C.isCard).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
       <textarea id="csvTxt" rows="6" style="margin-top:8px" aria-label="CSV"></textarea>
