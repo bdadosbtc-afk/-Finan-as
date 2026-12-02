@@ -534,6 +534,7 @@ function choiceOf(t) {
   if (t.type === 'roll') return t.target && t.target.kind === 'fatura' ? 'r:f:' + t.target.acct : t.target && t.target.kind === 'divida' ? 'r:d' : 'r:?';
   if (t.type === 'third' || t.type === 'recv') return 't:' + t.person;
   if (t.type === 'in') return 'i:' + (t.cat || 'Outros');
+  if (t.type === 'out' && t.amount < 0 && t.src === 'fatura' && t.acct && !C.isCard(acct(t.acct))) return 'e:';
   return 'c:' + (t.cat || 'Outros');
 }
 function choiceOptions(sel, acctId, incoming) {
@@ -545,7 +546,7 @@ function choiceOptions(sel, acctId, incoming) {
   if (incoming) {
     // dinheiro que entrou: receita, alguém te pagando de volta, estorno de compra ou transferência sua
     return ent + `<optgroup label="Alguém me pagando (não é receita)">${pp.map(p => opt('t:' + p, 'Recebido de ' + p)).join('')}${opt('t:+', 'Outra pessoa…')}</optgroup>`
-      + `<optgroup label="Estorno de gasto">${CATS_OUT.map(c => opt('c:' + c, 'Estorno · ' + c)).join('')}</optgroup>` + skip;
+      + `<optgroup label="Outros">${sel && sel.startsWith('c:') ? opt(sel, 'Estorno de compra (' + sel.slice(2) + ')') : opt('e:', 'Estorno de compra (loja devolveu)')}</optgroup>` + skip;
   }
   let h = `<optgroup label="Gasto meu">${CATS_OUT.map(c => opt('c:' + c, c)).join('')}</optgroup>`;
   h += `<optgroup label="Rolagem (pagou dívida)">${accts().filter(a => C.isCard(a) && a.id !== acctId).map(a => opt('r:f:' + a.id, 'Pagou fatura do ' + a.name)).join('')}${opt('r:d', 'Pagou boleto de dívida')}${opt('r:?', 'Rolagem (definir depois)')}</optgroup>`;
@@ -608,7 +609,14 @@ function doImport() {
     if (existing && existing.fee) base.fee = existing.fee;
     if (it.inst) { base.inst = { n: it.inst[0], t: it.inst[1], g: it.g }; }
     if (it.fixed) { base.fixed = true; base.series = 's_' + C.hash(a.id + '|' + it.orig.replace(/\d+\/\d+/g, '')); }
-    const t = txFromChoice(base, it.choice, it.person);
+    let ch = it.choice;
+    if (ch === 'e:') {
+      // estorno: usa a categoria da compra parecida já lançada, ou a sugestão pelo nome
+      const prev = txArr.find(x => x.type === 'out' && x.amount > 0 && x.orig && C.hash(mkey(x.orig)) === C.hash(mkey(it.orig)));
+      const g = guessChoice({ ...it, choice: null }, S.cfg.rules);
+      ch = 'c:' + (prev ? prev.cat : g.startsWith('c:') ? g.slice(2) : 'Outros');
+    }
+    const t = txFromChoice(base, ch, it.person);
     puts.push(t);
     if (it.replace) dels.push(it.replace);
     // parcelas futuras previstas
