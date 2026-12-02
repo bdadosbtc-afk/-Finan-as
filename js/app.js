@@ -260,6 +260,7 @@ function txFor(ym) {
   return ok.length ? txArr.concat(ok) : txArr;
 }
 const sumAmt = l => C.r2(l.reduce((x, t) => x + (+t.amount || 0), 0));
+function detLink(label, v, cls, fig) { return `<div class="row" data-fig="${fig}" role="button" tabindex="0" style="cursor:pointer"><span style="text-decoration:underline dotted;text-underline-offset:3px">${label} ›</span><span class="vl ${cls}">${fmt(v)}</span></div>`; }
 function detRow(label, v, cls = '', strong) { return `<div class="row"><span>${strong ? '<b>' + label + '</b>' : label}</span><span class="vl ${cls}">${strong ? '<b>' + fmt(v) + '</b>' : fmt(v)}</span></div>`; }
 function detGroup(title, v, list, dateKey, cls = '') {
   return `<details class="dg"><summary><span>${title}</span><span class="vl ${cls}">${fmt(v)}</span></summary>${txTable(list, dateKey)}</details>`;
@@ -269,7 +270,7 @@ function faturaParts(f, list) {
   const ded = txArr.filter(t => (t.type === 'roll' || t.type === 'pay') && t.target && t.target.acct === f.acct && t.target.due === f.due);
   return { items, ded };
 }
-function openDet(key) {
+function openDet(key, back) {
   const ym = curYm(), mn = mName(ym);
   let title = '', body = '';
   if (key.startsWith('c-')) {
@@ -288,7 +289,7 @@ function openDet(key) {
       body += detRow('Total', s.exp, 'neg', true) + '<p class="note">Não entram aqui: rolagem de dívida e gastos de terceiros no seu cartão.</p>';
     } else if (key === 'c-net') {
       title = `Sobra de ${mn}`;
-      body = detRow('Entradas', s.inc, 'pos') + detRow('− Meus gastos', s.exp, 'neg') + detRow(s.net >= 0 ? 'Sobrou' : 'Faltou', s.net, s.net >= 0 ? 'pos' : 'neg', true)
+      body = detLink('Entradas', s.inc, 'pos', 'c-inc') + detLink('− Meus gastos', s.exp, 'neg', 'c-exp') + detRow(s.net >= 0 ? 'Sobrou' : 'Faltou', s.net, s.net >= 0 ? 'pos' : 'neg', true)
         + '<p class="note">Visão por data da compra. Para saber quanto sai da conta e quando, use "Por pagamento".</p>';
     } else {
       title = `Fora dos seus gastos em ${mn}`;
@@ -312,6 +313,10 @@ function openDet(key) {
       const ins = l.filter(t => t.type === 'in'), rc = l.filter(t => t.type === 'recv');
       body = (ins.length ? detGroup('Receitas', c.inflow, ins, 'date', 'pos') : '') + (rc.length ? detGroup('Recebido de terceiros', c.recv, rc, 'date', 'pos') : '') || '<div class="empty">Nada entra neste mês ainda.</div>';
       body += detRow('Total', c.inTotal, 'pos', true);
+    } else if (key === 'k-dir') {
+      title = `Débito, Pix e dinheiro em ${mn}`;
+      body = direct.length ? txTable(direct, 'date') : '<div class="empty">Nada neste mês.</div>';
+      body += detRow('Total', c.direct, 'neg', true);
     } else if (key === 'k-out' || key === 'k-fat') {
       title = key === 'k-fat' ? `Faturas que vencem em ${mn}` : `Sai da conta em ${mn}`;
       body = fatHtml() || '<div class="empty">Nenhuma fatura vence neste mês.</div>';
@@ -319,11 +324,15 @@ function openDet(key) {
       body += detRow('Total', key === 'k-fat' ? c.outFat : c.out, 'neg', true);
     } else {
       title = `Sobra na conta em ${mn}`;
-      body = detRow('Entra na conta', c.inTotal, 'pos') + detRow('− Faturas', c.outFat, 'neg') + detRow('− Débito, Pix e dinheiro', c.direct, 'neg') + detRow(c.net >= 0 ? 'Sobra' : 'Falta', c.net, c.net >= 0 ? 'pos' : 'neg', true)
+      body = detLink('Entra na conta', c.inTotal, 'pos', 'k-in') + detLink('− Faturas', c.outFat, 'neg', 'k-fat') + detLink('− Débito, Pix e dinheiro', c.direct, 'neg', 'k-dir') + detRow(c.net >= 0 ? 'Sobra' : 'Falta', c.net, c.net >= 0 ? 'pos' : 'neg', true)
         + (S.cfg.cash ? `<p class="note">Saldo em conta informado: ${fmt(S.cfg.cash.value)} em ${dBr(S.cfg.cash.date)}. Ele não entra nesta conta do mês, só no alerta das faturas.</p>` : '');
     }
   }
-  $('#detT').textContent = title; $('#detB').innerHTML = body;
+  const d0 = $('#det');
+  if (back || !d0.open) S.detBack = null; else if (S.detKey && S.detKey !== key) S.detBack = S.detKey;
+  S.detKey = key;
+  if (S.detBack) body = `<button class="link" data-fig="${S.detBack}" data-back="1" style="padding:0 0 10px;min-height:0">‹ Voltar</button>` + body;
+  $('#detT').textContent = title; $('#detB').innerHTML = body; $('#detB').scrollTop = 0; $('.detw').scrollTop = 0;
   const d = $('#det'); if (!d.open) d.showModal();
 }
 $('#detX').addEventListener('click', () => $('#det').close());
@@ -930,7 +939,7 @@ function route() {
   render(); window.scrollTo(0, 0);
 }
 document.addEventListener('click', e => {
-  const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig); return; }
+  const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig, !!fg.dataset.back); return; }
   const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct]');
   if (!el) return;
   if (el.dataset.cat) { S.fc = S.fc === el.dataset.cat ? '' : el.dataset.cat; render(); const l = $('#list'); if (l && S.fc) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
