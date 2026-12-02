@@ -23,6 +23,8 @@ const dBrY = d => d ? d.split('-').reverse().join('/') : '';
 const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const CATS_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Transporte', 'Saúde', 'Restaurantes', 'Lazer', 'Educação', 'Compras', 'Assinaturas', 'Juros, taxas e impostos', 'Outros'];
 const CATS_IN = ['Salário', 'Benefício', 'Freelance', 'Investimentos', 'Reembolso', 'Outros'];
+const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'] };
+const catIn = (t, fc) => !fc || (CAT_GROUPS[fc] ? CAT_GROUPS[fc].includes(catOf(t)) : catOf(t) === fc);
 const TYPE_LABEL = { out: 'Despesa', in: 'Receita', roll: 'Rolagem', third: 'De terceiro', recv: 'Recebimento', pay: 'Adiantamento de fatura' };
 const DEFAULT_ACCTS = [
   { id: 'itau', name: 'Itaú', type: 'card', closeDay: 30, dueDay: 7, limit: 13670, rateRot: 16.52, rateParc: null },
@@ -34,7 +36,7 @@ const DEFAULT_ACCTS = [
 /* ---------------- Armazenamento ---------------- */
 const S = {
   user: null, txs: new Map(), cfg: null, ready: false,
-  view: 'mes', mode: 'comp', cur: null, q: '', ft: '', imp: null,
+  view: 'mes', mode: 'comp', cur: null, q: '', ft: '', fc: '', fa: '', imp: null,
 };
 let store = null;
 let txArr = [];
@@ -269,7 +271,25 @@ function render() {
 
 function filterList(list) {
   const q = S.q.trim().toLowerCase(), ft = S.ft;
-  return list.filter(t => (!ft || t.type === ft || (ft === 'card' && C.isCard(acct(t.acct)))) && (!q || ((t.desc || '') + ' ' + catOf(t) + ' ' + (t.person || '')).toLowerCase().includes(q)));
+  return list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc) && (!ft || t.type === ft || (ft === 'card' && C.isCard(acct(t.acct)))) && (!q || ((t.desc || '') + ' ' + catOf(t) + ' ' + (t.person || '')).toLowerCase().includes(q)));
+}
+function listHtml(list, dateKey) {
+  const f = filterList(list);
+  const filtered = S.q.trim() || S.ft || S.fc || S.fa;
+  let tot = '';
+  if (filtered && f.length) {
+    const sm = C.summarize(f);
+    tot = `<p class="note"><b>${f.length} lançamento${f.length > 1 ? 's' : ''}</b>${sm.exp ? ` · gastos <b>${fmt(sm.exp)}</b>` : ''}${sm.inc ? ` · entradas <b>${fmt(sm.inc)}</b>` : ''}${sm.third ? ` · terceiros ${fmt(sm.third)}` : ''}${sm.roll ? ` · rolagem ${fmt(sm.roll)}` : ''}</p>`;
+  }
+  return tot + txTable(f, dateKey);
+}
+function filterBar() {
+  const used = [...new Set(txArr.map(catOf).filter(Boolean))];
+  const cats = [...Object.keys(CAT_GROUPS), ...CATS_OUT.filter(c => used.includes(c)), ...used.filter(c => !CATS_OUT.includes(c))];
+  const o = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
+  return `<div class="tools filt"><select id="fc" aria-label="Categoria">${o('', 'Todas as categorias', S.fc)}${cats.map(c => o(c, CAT_GROUPS[c] ? c + ' (' + CAT_GROUPS[c].join(' + ') + ')' : c, S.fc)).join('')}</select>
+    <select id="fa" aria-label="Conta">${o('', 'Todas as contas', S.fa)}${accts().map(a => o(a.id, a.name, S.fa)).join('')}</select>
+    ${S.fc || S.fa ? '<button data-act="clearf">Limpar filtro</button>' : ''}</div>`;
 }
 function txTable(list, dateKey = 'date') {
   if (!list.length) return `<div class="empty">Nenhum lançamento aqui ainda. Toque em + para lançar, ou importe uma fatura em PDF.</div>`;
@@ -283,8 +303,7 @@ function renderMes() {
     const s = C.compMonth(txArr, ym), list = s.list;
     const p = C.compMonth(txArr, C.addMonths(ym, -1));
     const g = {};
-    for (const t of list) { const e = C.effect(t); if (t.type === 'out') g[t.cat || 'Outros'] = (g[t.cat || 'Outros'] || 0) + e.exp; }
-    if (s.fee) g['Juros, taxas e impostos'] = (g['Juros, taxas e impostos'] || 0) + s.fee;
+    for (const t of list) { if (S.fa && t.acct !== S.fa) continue; const e = C.effect(t); if (t.type === 'out') g[t.cat || 'Outros'] = (g[t.cat || 'Outros'] || 0) + e.exp; else if (t.type === 'roll' && e.fee) g['Juros, taxas e impostos'] = (g['Juros, taxas e impostos'] || 0) + e.fee; }
     const top = Object.entries(g).sort((a, b) => b[1] - a[1])[0];
     $('#hero').innerHTML = `<h1>${!list.length ? `Nenhum lançamento em ${mn} ainda` : s.net >= 0 ? `Sobraram ${fmt(s.net)} em ${mn}` : `Faltaram ${fmt(-s.net)} em ${mn}`}</h1>
       <p class="sub">${top && s.exp > 0 ? `Maior gasto: ${esc(top[0])}, ${fmt(top[1])} (${Math.round(top[1] / s.exp * 100)}% dos seus gastos).` : 'Visão por data da compra: mostra onde o dinheiro foi.'}</p>
@@ -300,10 +319,12 @@ function renderMes() {
     const mx = Math.max(1, ...names.map(n => Math.max(g[n] || 0, S.cfg.budgets[n] || 0)));
     const fix = pendingFixed(ym);
     $('#main').innerHTML = `${alertsHtml()}
-      <div class="grid"><section><h2>Gastos por categoria</h2>
-      <p class="note" style="margin-top:-6px">Limite mensal opcional em cada categoria; passou do limite, fica laranja.</p>
+      ${filterBar()}
+      <div class="grid"><section><h2>Gastos por categoria${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
+      <p class="note" style="margin-top:-6px">Toque no nome da categoria para ver só os lançamentos dela. Limite mensal é opcional; passou, fica laranja.</p>
+      ${Object.entries(CAT_GROUPS).map(([k, v]) => { const t = v.reduce((a, c) => a + (g[c] || 0), 0); return t ? `<div class="row grp"><button class="link" data-cat="${esc(k)}">${esc(k)} (${v.join(' + ')})</button><span class="vl"><b>${fmt(t)}</b></span></div>` : ''; }).join('')}
       ${names.length ? names.map(n => { const v = g[n] || 0, b = S.cfg.budgets[n] || 0, over = b && v > b, w = Math.max(0, b ? Math.min(100, v / b * 100) : v / mx * 100);
-        return `<div class="row${over ? ' over' : ''}"><span>${esc(n)}</span><span class="vl">${b ? `${fmt(v)} de ${fmt(b)}` : fmt(v)}</span><div class="mt"><i style="width:${w.toFixed(1)}%"></i></div><div class="bd">Limite <input data-bud="${esc(n)}" inputmode="decimal" placeholder="sem limite" value="${b ? esc(b.toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" aria-label="Limite de ${esc(n)}"><span>${b ? (over ? 'passou ' + fmt(v - b) : 'restam ' + fmt(b - v)) : ''}</span></div></div>`; }).join('') : '<div class="empty">Seus gastos do mês aparecem aqui por categoria.</div>'}
+        return `<div class="row${over ? ' over' : ''}${S.fc === n ? ' sel' : ''}"><button class="link" data-cat="${esc(n)}">${esc(n)}</button><span class="vl">${b ? `${fmt(v)} de ${fmt(b)}` : fmt(v)}</span><div class="mt"><i style="width:${w.toFixed(1)}%"></i></div><div class="bd">Limite <input data-bud="${esc(n)}" inputmode="decimal" placeholder="sem limite" value="${b ? esc(b.toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" aria-label="Limite de ${esc(n)}"><span>${b ? (over ? 'passou ' + fmt(v - b) : 'restam ' + fmt(b - v)) : ''}</span></div></div>`; }).join('') : '<div class="empty">Seus gastos do mês aparecem aqui por categoria.</div>'}
       </section>
       <section><h2>Resumo</h2>
         <div class="row"><span>Receitas</span><span class="vl pos">${fmt(s.inc)}</span></div>
@@ -318,7 +339,7 @@ function renderMes() {
       <section><h2>Lançamentos de ${mn}</h2>
       ${fix.length ? `<div class="fixbar"><span>${fix.length} fixo${fix.length > 1 ? 's' : ''} de ${mName(C.addMonths(ym, -1))} ainda não lançado${fix.length > 1 ? 's' : ''} neste mês (${esc(fix.slice(0, 3).map(t => t.desc || t.cat).join(', '))}${fix.length > 3 ? '…' : ''}).</span><button data-act="fixed">Lançar fixos</button></div>` : ''}
       ${filterTools()}
-      <div id="list">${txTable(filterList(list))}</div></section>`;
+      <div id="list">${listHtml(list, 'date')}</div></section>`;
     chart(() => daily($('#chart'), list, ym));
   } else {
     const c = C.cashMonth(txArr, accts(), ym);
@@ -330,7 +351,7 @@ function renderMes() {
         <div class="fg"><span>Sobra</span><div class="big">${fmt(c.net)}</div><small>entra − sai</small></div>
         <div class="fg"><span>Faturas</span><div class="big">${fmt(c.outFat)}</div><small>${c.faturas.length} vencendo no mês</small></div>
       </div>`;
-    $('#main').innerHTML = `${alertsHtml(['bills'])}
+    $('#main').innerHTML = `${alertsHtml(['bills'])}${filterBar()}
       <div class="grid"><section><h2>Faturas que vencem em ${mn}</h2>
       ${c.faturas.length ? c.faturas.map(f => `<div class="card" style="margin-bottom:12px"><div class="row" style="border:0;padding-top:0"><b>${esc(f.name)} · vence ${dBr(f.due)}</b><span class="vl neg"><b>${fmt(f.cash)}</b></span></div>
         <div class="note">Total da fatura ${fmt(f.total)}${f.rolled > 0 ? ` · ${fmt(f.rolled)} já pagos com rolagem` : ''}${f.paid > 0 ? ` · ${fmt(f.paid)} adiantados` : ''}${f.third > 0 ? ` · ${fmt(f.third)} são de terceiros` : ''}${f.planned > 0 ? ` · ${fmt(f.planned)} em parcelas previstas` : ''}</div></div>`).join('') : '<div class="empty">Nenhuma fatura vence neste mês.</div>'}
@@ -339,7 +360,7 @@ function renderMes() {
         <div class="row"><span>Receitas</span><span class="vl pos">${fmt(c.inflow)}</span></div>
         <div class="row"><span>Recebido de terceiros</span><span class="vl pos">${fmt(c.recv)}</span></div>
       </section></div>
-      <section><h2>Lançamentos que pesam em ${mn}</h2>${filterTools()}<div id="list">${txTable(filterList(c.list), 'payDate')}</div></section>`;
+      <section><h2>Lançamentos que pesam em ${mn}</h2>${filterTools()}<div id="list">${listHtml(c.list, 'payDate')}</div></section>`;
   }
 }
 function filterTools() {
@@ -356,19 +377,20 @@ function renderAno() {
   const y = curYm().slice(0, 4), rows = [];
   for (let m = 1; m <= 12; m++) {
     const ym = y + '-' + C.pad(m);
-    if (S.mode === 'comp') { const s = C.compMonth(txArr, ym); rows.push({ ym, label: MES3[m - 1], a: s.inc, b: s.exp, n: s.net, roll: s.roll, third: s.third }); }
+    if (S.mode === 'comp') { const cm = C.compMonth(txArr, ym); const s = S.fc || S.fa ? C.summarize(cm.list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc))) : cm; rows.push({ ym, label: MES3[m - 1], a: s.inc, b: s.exp, n: s.net, roll: s.roll, third: s.third }); }
     else { const c = C.cashMonth(txArr, accts(), ym); rows.push({ ym, label: MES3[m - 1], a: c.inTotal, b: c.out, n: c.net }); }
   }
   const tot = rows.reduce((s, r) => ({ a: s.a + r.a, b: s.b + r.b, n: s.n + r.n }), { a: 0, b: 0, n: 0 });
   const act = rows.filter(r => r.a || r.b);
   const worst = act.slice().sort((a, b) => a.n - b.n)[0];
-  $('#hero').innerHTML = `<h1>${act.length ? (tot.n >= 0 ? `${y}: sobraram ${fmt(tot.n)}` : `${y}: faltaram ${fmt(-tot.n)}`) : `Nada lançado em ${y}`}</h1>
+  const fl = S.mode === 'comp' && (S.fc || S.fa) ? [S.fc, S.fa && (acct(S.fa) || {}).name].filter(Boolean).join(' no ') : '';
+  $('#hero').innerHTML = `<h1>${fl ? `${esc(fl)} em ${y}: ${fmt(tot.b)}` : act.length ? (tot.n >= 0 ? `${y}: sobraram ${fmt(tot.n)}` : `${y}: faltaram ${fmt(-tot.n)}`) : `Nada lançado em ${y}`}</h1>
     <p class="sub">${worst && worst.n < 0 ? `Mês mais apertado: ${MES[+worst.ym.slice(5) - 1]} (${fmt(worst.n)}).` : S.mode === 'comp' ? 'Por data da compra.' : 'Por data de pagamento (caixa).'}</p>
     <div class="figs"><div class="fg"><span>Entradas</span><div class="big">${fmt(tot.a)}</div></div><div class="fg"><span>${S.mode === 'comp' ? 'Meus gastos' : 'Saiu da conta'}</span><div class="big">${fmt(tot.b)}</div></div>
     <div class="fg"><span>Sobra</span><div class="big">${fmt(tot.n)}</div></div><div class="fg"><span>Média de saídas</span><div class="big">${fmt(act.length ? tot.b / act.length : 0)}</div><small>por mês com lançamentos</small></div></div>
     <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Entradas e saídas por mês"></svg></div>
     <div class="leg"><span><i style="background:var(--bink)"></i>Entradas</span><span><i style="background:var(--acc)"></i>Saídas</span><span>- - - Sobra</span></div>`;
-  $('#main').innerHTML = `<section><h2>Mês a mês</h2><div class="scroll"><table><thead><tr><th>Mês</th><th class="num">Entradas</th><th class="num">Saídas</th><th class="num">Sobra</th>${S.mode === 'comp' ? '<th class="num">Rolado</th><th class="num">Terceiros</th>' : ''}</tr></thead><tbody>
+  $('#main').innerHTML = `${S.mode === 'comp' ? filterBar() : ''}<section><h2>Mês a mês${S.mode === 'comp' && (S.fc || S.fa) ? ' · ' + esc([S.fc, S.fa && (acct(S.fa) || {}).name].filter(Boolean).join(' · ')) : ''}</h2><div class="scroll"><table><thead><tr><th>Mês</th><th class="num">Entradas</th><th class="num">Saídas</th><th class="num">Sobra</th>${S.mode === 'comp' ? '<th class="num">Rolado</th><th class="num">Terceiros</th>' : ''}</tr></thead><tbody>
     ${rows.map(r => `<tr class="tx" data-ym="${r.ym}" tabindex="0"><td>${cap(MES[+r.ym.slice(5) - 1])}</td><td class="num pos">${fmt(r.a)}</td><td class="num neg">${fmt(r.b)}</td><td class="num">${fmt(r.n)}</td>${S.mode === 'comp' ? `<td class="num">${fmt(r.roll)}</td><td class="num">${fmt(r.third)}</td>` : ''}</tr>`).join('')}
     </tbody></table></div><p class="note">Toque num mês para abrir os lançamentos dele.</p></section>`;
   chart(() => bars($('#chart'), rows));
@@ -750,8 +772,9 @@ function route() {
   render(); window.scrollTo(0, 0);
 }
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-act],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct]');
+  const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct]');
   if (!el) return;
+  if (el.dataset.cat) { S.fc = S.fc === el.dataset.cat ? '' : el.dataset.cat; render(); const l = $('#list'); if (l && S.fc) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (el.dataset.id) {
     const t = S.txs.get(el.dataset.id); if (!t) return;
     if (t.type === 'pay') { if (confirm('Excluir este adiantamento de fatura?')) { del(t.id); toast('Excluído', () => put(t)); } return; }
@@ -763,6 +786,7 @@ document.addEventListener('click', e => {
   if (el.dataset.delacct) { S.cfg.accounts = accts().filter(a => a.id !== el.dataset.delacct); saveCfg(true); render(); return; }
   const act = el.dataset.act;
   if (act === 'pdf') $('#pdfIn').click();
+  else if (act === 'clearf') { S.fc = ''; S.fa = ''; render(); }
   else if (act === 'impclose') { S.imp = null; pdfBuf = null; render(); }
   else if (act === 'impgo') doImport();
   else if (act === 'pw') openPdf($('#pw').value);
@@ -781,12 +805,14 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.tx')) e.target.click(); if (e.key === 'Enter' && e.target.id === 'pw') openPdf(e.target.value); });
 document.addEventListener('input', e => {
-  if (e.target.id === 'q') { S.q = e.target.value; const l = $('#list'); if (l) l.innerHTML = txTable(filterList(S.mode === 'comp' || S.view !== 'mes' ? C.compMonth(txArr, curYm()).list : C.cashMonth(txArr, accts(), curYm()).list), S.mode === 'cash' ? 'payDate' : 'date'); }
+  if (e.target.id === 'q') { S.q = e.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(S.mode === 'comp' ? C.compMonth(txArr, curYm()).list : C.cashMonth(txArr, accts(), curYm()).list, S.mode === 'cash' ? 'payDate' : 'date'); }
   if (e.target.dataset.pp) S.imp.items[+e.target.dataset.pp].person = e.target.value;
 });
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'ft') { S.ft = t.value; render(); }
+  else if (t.id === 'fc') { S.fc = t.value; render(); }
+  else if (t.id === 'fa') { S.fa = t.value; render(); }
   else if (t.dataset.bud) { const v = C.parseVal(t.value); if (v > 0) S.cfg.budgets[t.dataset.bud] = v; else delete S.cfg.budgets[t.dataset.bud]; saveCfg(); render(); }
   else if (t.dataset.pi) { S.imp.items[+t.dataset.pi].on = t.checked; renderImport(); }
   else if (t.dataset.pc) { const it = S.imp.items[+t.dataset.pc], wasX = it.choice.startsWith('x:'), isX = t.value.startsWith('x:'); it.choice = t.value; if (isX) it.on = false; else if (wasX && !it.dup) it.on = true; renderImport(); }
