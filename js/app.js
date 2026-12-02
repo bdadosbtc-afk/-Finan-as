@@ -248,6 +248,77 @@ function alertsHtml(only) {
   return h.join('');
 }
 
+/* ---------------- Detalhe dos quadros ---------------- */
+const sumAmt = l => C.r2(l.reduce((x, t) => x + (+t.amount || 0), 0));
+function detRow(label, v, cls = '', strong) { return `<div class="row"><span>${strong ? '<b>' + label + '</b>' : label}</span><span class="vl ${cls}">${strong ? '<b>' + fmt(v) + '</b>' : fmt(v)}</span></div>`; }
+function detGroup(title, v, list, dateKey, cls = '') {
+  return `<details class="dg"><summary><span>${title}</span><span class="vl ${cls}">${fmt(v)}</span></summary>${txTable(list, dateKey)}</details>`;
+}
+function faturaParts(f, list) {
+  const items = list.filter(t => t.acct === f.acct && t.payDate === f.due && C.billAmount(t));
+  const ded = txArr.filter(t => (t.type === 'roll' || t.type === 'pay') && t.target && t.target.acct === f.acct && t.target.due === f.due);
+  return { items, ded };
+}
+function openDet(key) {
+  const ym = curYm(), mn = mName(ym);
+  let title = '', body = '';
+  if (key.startsWith('c-')) {
+    const s = C.compMonth(txArr, ym), l = s.list;
+    if (key === 'c-inc') {
+      const ins = l.filter(t => t.type === 'in');
+      title = `Entradas de ${mn}`;
+      const byCat = {}; for (const t of ins) (byCat[t.cat || 'Outros'] = byCat[t.cat || 'Outros'] || []).push(t);
+      body = Object.entries(byCat).sort((a, b) => sumAmt(b[1]) - sumAmt(a[1])).map(([c, ts]) => detGroup(esc(c), sumAmt(ts), ts, 'date', 'pos')).join('') || '<div class="empty">Nenhuma receita neste mês.</div>';
+      body += detRow('Total', s.inc, 'pos', true);
+    } else if (key === 'c-exp') {
+      title = `Meus gastos de ${mn}`;
+      const byCat = {};
+      for (const t of l) { if (t.type === 'out') (byCat[t.cat || 'Outros'] = byCat[t.cat || 'Outros'] || []).push(t); else if (t.type === 'roll' && +t.fee > 0) (byCat['Juros, taxas e impostos'] = byCat['Juros, taxas e impostos'] || []).push({ ...t, amount: +t.fee, desc: 'Taxa da rolagem: ' + (t.desc || '') }); }
+      body = Object.entries(byCat).sort((a, b) => sumAmt(b[1]) - sumAmt(a[1])).map(([c, ts]) => detGroup(esc(c) + ` <small class="note">${ts.length}</small>`, sumAmt(ts), ts, 'date', 'neg')).join('') || '<div class="empty">Nenhum gasto neste mês.</div>';
+      body += detRow('Total', s.exp, 'neg', true) + '<p class="note">Não entram aqui: rolagem de dívida e gastos de terceiros no seu cartão.</p>';
+    } else if (key === 'c-net') {
+      title = `Sobra de ${mn}`;
+      body = detRow('Entradas', s.inc, 'pos') + detRow('− Meus gastos', s.exp, 'neg') + detRow(s.net >= 0 ? 'Sobrou' : 'Faltou', s.net, s.net >= 0 ? 'pos' : 'neg', true)
+        + '<p class="note">Visão por data da compra. Para saber quanto sai da conta e quando, use "Por pagamento".</p>';
+    } else {
+      title = `Fora dos seus gastos em ${mn}`;
+      const rolls = l.filter(t => t.type === 'roll'), th = l.filter(t => t.type === 'third');
+      body = (rolls.length ? detGroup('Rolagem de dívida', C.r2(s.roll), rolls, 'date') : '') + (th.length ? detGroup('Gastos de terceiros no seu cartão', s.third, th, 'date') : '') || '<div class="empty">Nada neste mês.</div>';
+      body += '<p class="note">Esses valores passam pelo cartão mas não são gasto seu: a rolagem só troca uma dívida por outra (a taxa conta como gasto) e o de terceiro alguém vai te pagar.</p>';
+    }
+  } else {
+    const c = C.cashMonth(txArr, accts(), ym), l = c.list;
+    const fatHtml = () => c.faturas.map(f => {
+      const { items, ded } = faturaParts(f, l);
+      return `<details class="dg"><summary><span>${esc(f.name)} · vence ${dBr(f.due)}</span><span class="vl neg">${fmt(f.cash)}</span></summary>
+        ${detRow('Total da fatura', f.total)}${f.third ? detRow('· inclui de terceiros', f.third) : ''}${f.planned ? detRow('· inclui parcelas previstas', f.planned) : ''}
+        ${ded.map(t => detRow(`− ${t.type === 'pay' ? 'Adiantado em' : 'Pago com rolagem em'} ${dBr(t.date)}`, t.type === 'pay' ? t.amount : t.amount - (+t.fee || 0), 'pos')).join('')}
+        ${detRow('A pagar no vencimento', f.cash, 'neg', true)}
+        <p class="note" style="margin:10px 0 4px">${items.length} lançamentos na fatura:</p>${txTable(items, 'date')}</details>`;
+    }).join('');
+    const direct = l.filter(t => !C.isCard(acct(t.acct)) && (t.type === 'pay' || C.billAmount(t)));
+    if (key === 'k-in') {
+      title = `Entra na conta em ${mn}`;
+      const ins = l.filter(t => t.type === 'in'), rc = l.filter(t => t.type === 'recv');
+      body = (ins.length ? detGroup('Receitas', c.inflow, ins, 'date', 'pos') : '') + (rc.length ? detGroup('Recebido de terceiros', c.recv, rc, 'date', 'pos') : '') || '<div class="empty">Nada entra neste mês ainda.</div>';
+      body += detRow('Total', c.inTotal, 'pos', true);
+    } else if (key === 'k-out' || key === 'k-fat') {
+      title = key === 'k-fat' ? `Faturas que vencem em ${mn}` : `Sai da conta em ${mn}`;
+      body = fatHtml() || '<div class="empty">Nenhuma fatura vence neste mês.</div>';
+      if (key === 'k-out') body += direct.length ? detGroup('Débito, Pix e dinheiro', c.direct, direct, 'date', 'neg') : '';
+      body += detRow('Total', key === 'k-fat' ? c.outFat : c.out, 'neg', true);
+    } else {
+      title = `Sobra na conta em ${mn}`;
+      body = detRow('Entra na conta', c.inTotal, 'pos') + detRow('− Faturas', c.outFat, 'neg') + detRow('− Débito, Pix e dinheiro', c.direct, 'neg') + detRow(c.net >= 0 ? 'Sobra' : 'Falta', c.net, c.net >= 0 ? 'pos' : 'neg', true)
+        + (S.cfg.cash ? `<p class="note">Saldo em conta informado: ${fmt(S.cfg.cash.value)} em ${dBr(S.cfg.cash.date)}. Ele não entra nesta conta do mês, só no alerta das faturas.</p>` : '');
+    }
+  }
+  $('#detT').textContent = title; $('#detB').innerHTML = body;
+  const d = $('#det'); if (!d.open) d.showModal();
+}
+$('#detX').addEventListener('click', () => $('#det').close());
+$('#det').addEventListener('click', e => { if (e.target.id === 'det') $('#det').close(); });
+
 /* ---------------- Telas ---------------- */
 function setHeader() {
   const v = S.view, ym = curYm();
@@ -309,10 +380,10 @@ function renderMes() {
     $('#hero').innerHTML = `<h1>${!list.length ? `Nenhum lançamento em ${mn} ainda` : s.net >= 0 ? `Sobraram ${fmt(s.net)} em ${mn}` : `Faltaram ${fmt(-s.net)} em ${mn}`}</h1>
       <p class="sub">${top && s.exp > 0 ? `Maior gasto: ${esc(top[0])}, ${fmt(top[1])} (${Math.round(top[1] / s.exp * 100)}% dos seus gastos).` : 'Visão por data da compra: mostra onde o dinheiro foi.'}</p>
       <div class="figs">
-        <div class="fg"><span>Entradas</span><div class="big">${fmt(s.inc)}</div><small>receitas do mês</small></div>
-        <div class="fg"><span>Meus gastos</span><div class="big">${fmt(s.exp)}</div><small>${p.exp ? (s.exp >= p.exp ? '+' : '−') + Math.abs(Math.round((s.exp / p.exp - 1) * 100)) + '% vs ' + mName(C.addMonths(ym, -1)) : 'sem terceiros nem rolagem'}</small></div>
-        <div class="fg"><span>Sobrou</span><div class="big">${fmt(s.net)}</div><small>${s.inc ? 'guardou ' + Math.round(s.net / s.inc * 100) + '% da renda' : 'sem receitas no mês'}</small></div>
-        <div class="fg"><span>Fora dos seus gastos</span><div class="big">${fmt(s.roll + s.third)}</div><small>rolagem ${fmt0(s.roll)} · terceiros ${fmt0(s.third)}</small></div>
+        <div class="fg" data-fig="c-inc" role="button" tabindex="0"><span>Entradas</span><div class="big">${fmt(s.inc)}</div><small>receitas do mês</small></div>
+        <div class="fg" data-fig="c-exp" role="button" tabindex="0"><span>Meus gastos</span><div class="big">${fmt(s.exp)}</div><small>${p.exp ? (s.exp >= p.exp ? '+' : '−') + Math.abs(Math.round((s.exp / p.exp - 1) * 100)) + '% vs ' + mName(C.addMonths(ym, -1)) : 'sem terceiros nem rolagem'}</small></div>
+        <div class="fg" data-fig="c-net" role="button" tabindex="0"><span>Sobrou</span><div class="big">${fmt(s.net)}</div><small>${s.inc ? 'guardou ' + Math.round(s.net / s.inc * 100) + '% da renda' : 'sem receitas no mês'}</small></div>
+        <div class="fg" data-fig="c-fora" role="button" tabindex="0"><span>Fora dos seus gastos</span><div class="big">${fmt(s.roll + s.third)}</div><small>rolagem ${fmt0(s.roll)} · terceiros ${fmt0(s.third)}</small></div>
       </div>
       <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Saldo do mês dia a dia"></svg></div>
       <div class="leg"><span><i style="background:var(--bink)"></i>Saldo do mês, dia a dia</span><span><i style="background:var(--acc)"></i>Gastos do dia</span></div>`;
@@ -350,10 +421,10 @@ function renderMes() {
     $('#hero').innerHTML = `<h1>${c.out || c.inTotal ? (c.net >= 0 ? `Sobram ${fmt(c.net)} na conta em ${mn}` : `Faltam ${fmt(-c.net)} na conta em ${mn}`) : `Nada entra nem sai em ${mn} ainda`}</h1>
       <p class="sub">Visão por pagamento: cada compra no cartão aparece no mês em que a fatura vence.</p>
       <div class="figs">
-        <div class="fg"><span>Entra na conta</span><div class="big">${fmt(c.inTotal)}</div><small>receitas ${fmt0(c.inflow)} · terceiros ${fmt0(c.recv)}</small></div>
-        <div class="fg"><span>Sai da conta</span><div class="big">${fmt(c.out)}</div><small>faturas + débito/Pix</small></div>
-        <div class="fg"><span>Sobra</span><div class="big">${fmt(c.net)}</div><small>entra − sai</small></div>
-        <div class="fg"><span>Faturas</span><div class="big">${fmt(c.outFat)}</div><small>${c.faturas.length} vencendo no mês</small></div>
+        <div class="fg" data-fig="k-in" role="button" tabindex="0"><span>Entra na conta</span><div class="big">${fmt(c.inTotal)}</div><small>receitas ${fmt0(c.inflow)} · terceiros ${fmt0(c.recv)}</small></div>
+        <div class="fg" data-fig="k-out" role="button" tabindex="0"><span>Sai da conta</span><div class="big">${fmt(c.out)}</div><small>faturas + débito/Pix</small></div>
+        <div class="fg" data-fig="k-net" role="button" tabindex="0"><span>Sobra</span><div class="big">${fmt(c.net)}</div><small>entra − sai</small></div>
+        <div class="fg" data-fig="k-fat" role="button" tabindex="0"><span>Faturas</span><div class="big">${fmt(c.outFat)}</div><small>${c.faturas.length} vencendo no mês</small></div>
       </div>`;
     $('#main').innerHTML = `${alertsHtml(['bills'])}${filterBar()}
       <div class="grid"><section><h2>Faturas que vencem em ${mn}</h2>
@@ -803,11 +874,13 @@ function route() {
   render(); window.scrollTo(0, 0);
 }
 document.addEventListener('click', e => {
+  const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig); return; }
   const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct]');
   if (!el) return;
   if (el.dataset.cat) { S.fc = S.fc === el.dataset.cat ? '' : el.dataset.cat; render(); const l = $('#list'); if (l && S.fc) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (el.dataset.id) {
     const t = S.txs.get(el.dataset.id); if (!t) return;
+    if ($('#det').open) $('#det').close();
     if (t.type === 'pay') { if (confirm('Excluir este adiantamento de fatura?')) { del(t.id); toast('Excluído', () => put(t)); } return; }
     openForm(t); return;
   }
@@ -835,7 +908,7 @@ document.addEventListener('click', e => {
   else if (act === 'csvcopy') navigator.clipboard.writeText(csvRows()).then(() => toast('CSV copiado'), () => toast('Não deu para copiar; use Baixar CSV.'));
   else if (act === 'logout') store.logout();
 });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.tx')) e.target.click(); if (e.key === 'Enter' && e.target.id === 'pw') openPdf(e.target.value); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.tx,[data-fig]')) e.target.click(); if (e.key === 'Enter' && e.target.id === 'pw') openPdf(e.target.value); });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { S.q = e.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(S.mode === 'comp' ? C.compMonth(txArr, curYm()).list : C.cashMonth(txArr, accts(), curYm()).list, S.mode === 'cash' ? 'payDate' : 'date'); }
   if (e.target.dataset.pp) S.imp.items[+e.target.dataset.pp].person = e.target.value;
