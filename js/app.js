@@ -47,7 +47,7 @@ const cleanObj = o => JSON.parse(JSON.stringify(o));
 function normCfg(c) {
   return {
     accounts: Array.isArray(c && c.accounts) && c.accounts.length ? c.accounts : DEFAULT_ACCTS,
-    budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null,
+    budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {},
   };
 }
 
@@ -459,11 +459,11 @@ function renderMais() {
     <div class="tools"><button data-act="newacct">Adicionar conta ou cartão</button></div>
   </section><section>
     <h2>Saldo em conta hoje</h2>
-    <p class="note">Opcional. Usado no alerta de faturas. Atualize de vez em quando.</p>
+    <p class="note">Soma de todas as contas. Usado no alerta de faturas. É preenchido sozinho quando você importa extrato${Object.keys(S.cfg.balances || {}).length ? ` (${Object.entries(S.cfg.balances).map(([k, b]) => esc((acct(k) || {}).name || k) + ' ' + fmt(b.value) + ' em ' + dBr(b.date)).join(' · ')})` : ''}.</p>
     <div class="tools"><input id="cashVal" inputmode="decimal" placeholder="0,00" value="${S.cfg.cash ? esc((+S.cfg.cash.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" style="width:10em"><button data-act="savecash">Salvar</button><span class="note">${S.cfg.cash ? 'em ' + dBrY(S.cfg.cash.date) : ''}</span></div>
     <h2 style="margin-top:28px">Importar</h2>
     <div class="tools"><button class="go" data-act="pdf">Importar fatura (PDF)</button></div>
-    <p class="note">Faturas do Itaú e do Nubank, extrato da conta Itaú e do Alelo. A leitura acontece no seu aparelho; o PDF não é enviado para lugar nenhum.</p>
+    <p class="note">Faturas do Itaú e do Nubank, extratos das contas Itaú e Nubank e do Alelo. A leitura acontece no seu aparelho; o PDF não é enviado para lugar nenhum.</p>
     <details><summary>Colar CSV (da página antiga do Claude ou de planilha)</summary>
       <p class="note">Aceita o "Copiar CSV de tudo" da página antiga, ou linhas <b>data;descrição;valor;categoria</b> (valor negativo = despesa).</p>
       <label>Cartão para os lançamentos "Crédito"<select id="csvCard">${accts().filter(C.isCard).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
@@ -497,10 +497,11 @@ async function openPdf(password) {
   try {
     const lines = await pdfLines(pdfBuf, password);
     const f = parseAny(lines);
-    if (!f) { S.imp = { error: 'Não reconheci lançamentos neste PDF. Por enquanto a leitura funciona com faturas do Itaú e do Nubank, extrato da conta Itaú e do Alelo.' }; return render(); }
+    if (!f) { S.imp = { error: 'Não reconheci lançamentos neste PDF. Por enquanto a leitura funciona com faturas do Itaú e do Nubank, extratos das contas Itaú e Nubank e do Alelo.' }; return render(); }
     const match = accts().find(a => (f.acctType ? a.type === f.acctType : C.isCard(a)) && a.name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(f.bank.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')));
-    const same = f.acctType ? accts().filter(a => a.type === f.acctType) : [];
-    S.imp = { f, acct: match ? match.id : same.length === 1 ? same[0].id : '', items: [] };
+    const byBank = accts().find(a => a.bank === f.bank && (f.acctType ? a.type === f.acctType : C.isCard(a)));
+    const same = f.acctType ? accts().filter(a => a.type === f.acctType && !a.bank) : [];
+    S.imp = { f, acct: byBank ? byBank.id : match ? match.id : same.length === 1 ? same[0].id : '', items: [] };
     buildImportItems();
     render();
   } catch (e) {
@@ -554,7 +555,8 @@ function renderImport() {
   }
   const items = I.items, sel = items.filter(i => i.on);
   const net = C.r2(I.f.items.reduce((s, i) => s + i.amount, 0));
-  const ok = I.f.total == null ? '' : Math.abs(net - I.f.total) < 0.02 ? `<span class="pos">A soma confere com o total da fatura (${fmt(I.f.total)}).</span>` : `<span class="neg">A soma lida (${fmt(net)}) difere do total da fatura (${fmt(I.f.total)}). Confira.</span>`;
+  const ins = C.r2(-I.f.items.filter(i => i.amount < 0).reduce((x, i) => x + i.amount, 0)), outs = C.r2(I.f.items.filter(i => i.amount > 0).reduce((x, i) => x + i.amount, 0));
+  const ok = I.f.check ? (Math.abs(ins - I.f.check.in) < 0.02 && Math.abs(outs - I.f.check.out) < 0.02 ? `<span class="pos">Entradas (${fmt(ins)}) e saídas (${fmt(outs)}) conferem com o extrato.</span>` : `<span class="neg">Lido: entradas ${fmt(ins)}, saídas ${fmt(outs)}; o extrato diz ${fmt(I.f.check.in)} e ${fmt(I.f.check.out)}. Confira.</span>`) : I.f.total == null ? '' : Math.abs(net - I.f.total) < 0.02 ? `<span class="pos">A soma confere com o total da fatura (${fmt(I.f.total)}).</span>` : `<span class="neg">A soma lida (${fmt(net)}) difere do total da fatura (${fmt(I.f.total)}). Confira.</span>`;
   const xs = items.filter(i => i.choice.startsWith('x:')).length;
   const rolls = items.filter(i => i.choice.startsWith('r:')), dups = items.filter(i => i.dup).length;
   const fut = items.filter(i => i.inst && i.inst[0] < i.inst[1] && !i.cancelled).reduce((s, i) => s + (i.inst[1] - i.inst[0]), 0);
@@ -614,7 +616,15 @@ function doImport() {
     puts.push({ id: 'p_' + C.hash(a.id + '|' + f.due), type: 'pay', amount: f.prepaid.amount, date: f.prepaid.date, payDate: f.prepaid.date, acct: bank, desc: 'Adiantamento da fatura ' + a.name + ' de ' + dBr(f.due), target: { kind: 'fatura', acct: a.id, due: f.due }, src: 'fatura', ts: Date.now() });
   }
   store.batch(puts, dels);
-  if (f.balance && (!S.cfg.cash || !S.cfg.cash.date || S.cfg.cash.date <= f.balance.date)) { S.cfg.cash = { ...f.balance }; learned = true; }
+  if (f.statement && !a.bank) { S.cfg.accounts = accts().map(x => x.id === a.id ? { ...x, bank: f.bank } : x); learned = true; }
+  if (f.balance) {
+    // saldo por conta; o alerta usa a soma
+    const bal = S.cfg.balances || (S.cfg.balances = {});
+    if (!bal[a.id] || bal[a.id].date <= f.balance.date) bal[a.id] = { ...f.balance };
+    const vs = Object.values(bal);
+    S.cfg.cash = { value: C.r2(vs.reduce((x, b) => x + b.value, 0)), date: vs.map(b => b.date).sort()[0] };
+    learned = true;
+  }
   if (learned) saveCfg();
   const months = {}; for (const t of puts.filter(t => !t.planned)) months[t.date.slice(0, 7)] = (months[t.date.slice(0, 7)] || 0) + 1;
   const best = Object.entries(months).sort((x, y) => y[1] - x[1])[0];
@@ -796,7 +806,7 @@ document.addEventListener('click', e => {
     toast(fx.length + ' fixos lançados');
   }
   else if (act === 'cash') { location.hash = '#mais'; setTimeout(() => $('#cashVal') && $('#cashVal').focus(), 50); }
-  else if (act === 'savecash') { const v = C.parseVal($('#cashVal').value); S.cfg.cash = isFinite(v) ? { value: v, date: today() } : null; saveCfg(true); toast('Saldo salvo'); render(); }
+  else if (act === 'savecash') { const v = C.parseVal($('#cashVal').value); S.cfg.cash = isFinite(v) ? { value: v, date: today() } : null; S.cfg.balances = {}; saveCfg(true); toast('Saldo salvo'); render(); }
   else if (act === 'newacct') { S.cfg.accounts = [...accts(), { id: 'a' + Date.now().toString(36), name: 'Novo cartão', type: 'card', closeDay: 30, dueDay: 10, limit: 0 }]; saveCfg(true); render(); }
   else if (act === 'csvimp') importCsv();
   else if (act === 'csvexp') { const b = new Blob(['﻿' + csvRows()], { type: 'text/csv;charset=utf-8' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'financas-' + today() + '.csv'; document.body.appendChild(a); a.click(); a.remove(); }
@@ -817,7 +827,7 @@ document.addEventListener('change', e => {
   else if (t.dataset.pi) { S.imp.items[+t.dataset.pi].on = t.checked; renderImport(); }
   else if (t.dataset.pc) { const it = S.imp.items[+t.dataset.pc], wasX = it.choice.startsWith('x:'), isX = t.value.startsWith('x:'); it.choice = t.value; if (isX) it.on = false; else if (wasX && !it.dup) it.on = true; renderImport(); }
   else if (t.id === 'impAcct') {
-    if (t.value === '+') { const id = 'a' + Date.now().toString(36); const F0 = S.imp.f; S.cfg.accounts = [...accts(), F0.acctType ? { id, name: F0.bank, type: F0.acctType } : { id, name: F0.bank, type: 'card', closeDay: +F0.close.slice(8, 10), dueDay: +F0.due.slice(8, 10), limit: 0 }]; saveCfg(true); S.imp.acct = id; }
+    if (t.value === '+') { const id = 'a' + Date.now().toString(36); const F0 = S.imp.f; S.cfg.accounts = [...accts(), F0.acctType ? { id, name: F0.acctType === 'bank' ? 'Conta ' + F0.bank : F0.bank, type: F0.acctType, bank: F0.bank } : { id, name: F0.bank, type: 'card', closeDay: +F0.close.slice(8, 10), dueDay: +F0.due.slice(8, 10), limit: 0 }]; saveCfg(true); S.imp.acct = id; }
     else S.imp.acct = t.value;
     buildImportItems(); renderImport();
   }
@@ -828,7 +838,7 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   const fd = new FormData(f), id = f.dataset.acct;
   const num = k => { const v = C.parseVal(fd.get(k)); return isFinite(v) && v > 0 ? v : null; };
-  S.cfg.accounts = accts().map(a => a.id !== id ? a : cleanObj({ id, name: String(fd.get('name') || a.name).trim(), type: fd.get('type'), closeDay: num('closeDay') || a.closeDay || 30, dueDay: num('dueDay') || a.dueDay || 10, limit: num('limit') || 0, rateRot: num('rateRot'), rateParc: num('rateParc') }));
+  S.cfg.accounts = accts().map(a => a.id !== id ? a : cleanObj({ id, bank: a.bank, name: String(fd.get('name') || a.name).trim(), type: fd.get('type'), closeDay: num('closeDay') || a.closeDay || 30, dueDay: num('dueDay') || a.dueDay || 10, limit: num('limit') || 0, rateRot: num('rateRot'), rateParc: num('rateParc') }));
   saveCfg(true); toast('Conta salva'); render();
 });
 

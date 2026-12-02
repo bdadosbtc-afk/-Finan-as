@@ -280,7 +280,57 @@ export function parseItauConta(lines) {
     balance: sal ? { value: parseVal(sal[1]), date: em ? `${em[3]}-${em[2]}-${em[1]}` : ds[ds.length - 1] } : null, items: out };
 }
 
-export const PARSERS = [parseNubank, parseItauConta, parseItau, parseAlelo];
+// Extrato da conta Nubank: dias com blocos "Total de entradas" / "Total de saídas".
+export function parseNubankConta(lines) {
+  const txt = lines.join('\n'), raw = lines.raw;
+  if (!raw || !/Movimenta[cç][oõ]es/.test(txt) || !/VALORES EM R\$/i.test(txt) || !/Saldo final do per[ií]odo/i.test(txt)) return null;
+  const name = norm(lines[0] || '').trim(), nameKey = name.split(' ').slice(0, 3).join(' ');
+  let on = false, date = null, sign = 0, last = null;
+  const items = [];
+  for (let i = 0; i < lines.length; i++) {
+    const parts = raw[i], l = lines[i];
+    if (/^Movimenta[cç][oõ]es$/i.test(l)) { on = true; continue; }
+    if (!on) continue;
+    if (/^O saldo l[ií]quido corresponde/i.test(l)) break;
+    let ps = parts;
+    const d = ps[0] && ps[0].s.match(/^(\d{2}) ([A-Z]{3}) (\d{4})$/);
+    if (d && MON[d[2]]) { date = d[3] + '-' + pad(MON[d[2]]) + '-' + d[1]; ps = ps.slice(1); last = null; }
+    if (!ps.length) continue;
+    if (/^Total de entradas/i.test(ps[0].s)) { sign = -1; last = null; continue; }
+    if (/^Total de sa[ií]das/i.test(ps[0].s)) { sign = 1; last = null; continue; }
+    const amt = ps.length >= 2 && AMT.test(ps[ps.length - 1].s.replace(/^[+-] ?/, '')) ? ps[ps.length - 1] : null;
+    if (amt && date && sign && ps[0].x < 200) {
+      last = { date, pdate: date, kind: ps[0].s, who: ps.slice(1, -1).map(p => p.s).join(' '), v: parseVal(amt.s) * sign };
+      items.push(last); continue;
+    }
+    // continuação da descrição (só texto na coluna do meio)
+    if (last && ps.every(p => p.x > 200 && p.x < 460)) last.who = (last.who + ' ' + ps.map(p => p.s).join(' ')).trim();
+    else last = null;
+  }
+  if (!items.length) return null;
+  const out = items.map(it => {
+    const who = clean(it.who.split(/ - (?:•|\d{2}\.\d{3}|\d{3}\.)/)[0].replace(/\(Transfer[êe]ncia (enviada|recebida)\)/i, '')).replace(/\s*-\s*$/, '');
+    const K = norm(it.kind), W = norm(it.who), own = nameKey && norm(who).startsWith(nameKey);
+    const r = { pdate: it.date, date: it.date, amount: it.v, inst: null, info: '', md: 'bank', bank: true, def: 'Outros' };
+    r.orig = who || it.kind;
+    r.desc = clean(it.kind + (who ? ': ' + who : ''));
+    if (/PAGAMENTO DE FATURA/.test(K) || (it.v > 0 && /MERCADO PAGO INSTITUICAO|NU PAGAMENTOS S\.?A|BANCO INTER S\.?A/.test(W) && /PIX|BOLETO/.test(K))) r.choice = 'x:Pagamento de cartão';
+    else if (own && /TRANSFER|PIX|TED/.test(K)) r.choice = 'x:Entre minhas contas';
+    else if (/RENDIMENTO/.test(K)) r.choice = 'i:Investimentos';
+    else if (it.v < 0) r.choice = 'i:Outros';
+    return r;
+  });
+  const per = txt.match(/(\d{2}) DE ([A-ZÇ]+) DE (\d{4}) a (\d{2}) DE ([A-ZÇ]+) DE (\d{4})/i);
+  const fim = per && MESES[per[5].toLowerCase()] ? `${per[6]}-${pad(MESES[per[5].toLowerCase()])}-${per[4]}` : null;
+  const sal = txt.match(/Saldo final do per[ií]odo\s+(-?[\d.]+,\d{2})/i);
+  const ti = txt.match(/Total de entradas\s+\+?([\d.]+,\d{2})/i), to = txt.match(/Total de sa[ií]das\s+-?([\d.]+,\d{2})/i);
+  const check = ti && to ? { in: parseVal(ti[1]), out: parseVal(to[1]) } : null;
+  const ds = out.map(i => i.date).sort();
+  return { bank: 'Nubank', acctType: 'bank', statement: true, close: null, due: null, from: ds[0], to: ds[ds.length - 1], total: null,
+    balance: sal ? { value: parseVal(sal[1]), date: fim || ds[ds.length - 1] } : null, check, items: out };
+}
+
+export const PARSERS = [parseNubankConta, parseNubank, parseItauConta, parseItau, parseAlelo];
 
 export function parseAny(lines) {
   for (const P of PARSERS) { const r = P(lines); if (r && r.items.length) return r; }
