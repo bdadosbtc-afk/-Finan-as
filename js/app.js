@@ -273,7 +273,43 @@ function faturaParts(f, list) {
 function openDet(key, back) {
   const ym = curYm(), mn = mName(ym);
   let title = '', body = '';
-  if (key.startsWith('c-')) {
+  if (key.startsWith('r-') || key.startsWith('d-')) {
+    const l = C.compMonth(txFor(ym), ym).list.filter(t => !S.fa || t.acct === S.fa);
+    const an = S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : '';
+    const byCat = (ts, cls) => { const g = {}; for (const t of ts) (g[t.cat || 'Outros'] = g[t.cat || 'Outros'] || []).push(t); return Object.entries(g).sort((a, b) => Math.abs(sumAmt(b[1])) - Math.abs(sumAmt(a[1]))).map(([c, x]) => detGroup(esc(c) + ` <small class="note">${x.length}</small>`, Math.abs(sumAmt(x)), x, 'date', cls)).join(''); };
+    const one = (t, list, cls, tot, note = '') => { title = t + an; body = (list.length ? txTable(list, 'date') : '<div class="empty">Nada neste mês.</div>') + detRow('Total', tot, cls, true) + note; };
+    if (key.startsWith('d-')) {
+      const d = key.slice(2), ts = filterCal(l).filter(t => t.date === d);
+      const exp = C.r2(ts.reduce((x, t) => x + C.effect(t).exp, 0));
+      title = `${dBr(d)} · ${['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][new Date(d + 'T12:00:00').getDay()]}${an}`;
+      body = (ts.length ? txTable(ts, 'date') : '<div class="empty">Nenhum lançamento neste dia.</div>') + detRow('Gasto no dia', exp, 'neg', true)
+        + (S.fc ? `<p class="note">Mostrando só ${esc(S.fc)}.</p>` : '');
+    } else if (key === 'r-gross') {
+      const ts = l.filter(t => t.type === 'out' && t.amount > 0);
+      title = `Compras e contas de ${mn}${an}`; body = (byCat(ts, 'neg') || '<div class="empty">Nada neste mês.</div>') + detRow('Total', sumAmt(ts), 'neg', true);
+    } else if (key === 'r-est') {
+      const ts = l.filter(t => t.type === 'out' && t.amount < 0);
+      one(`Estornos de ${mn}`, ts, 'pos', -sumAmt(ts), '<p class="note">Dinheiro devolvido em compras. Ele abate dos seus gastos.</p>');
+    } else if (key === 'r-exp') {
+      const ts = l.filter(t => t.type === 'out');
+      title = `Meus gastos de ${mn}${an}`; body = (byCat(ts, 'neg') || '<div class="empty">Nada neste mês.</div>') + detRow('Total (compras − estornos)', sumAmt(ts), 'neg', true);
+    } else if (key === 'r-fee') {
+      const ts = l.filter(t => t.type === 'roll' && +t.fee > 0).map(t => ({ ...t, amount: +t.fee, desc: 'Taxa da rolagem: ' + (t.desc || '') }));
+      one(`Custo de rolagem em ${mn}`, ts, 'neg', sumAmt(ts));
+    } else if (key === 'r-roll') {
+      const ts = l.filter(t => t.type === 'roll');
+      one(`Dívida rolada em ${mn}`, ts, '', sumAmt(ts), '<p class="note">Rolar dívida troca uma dívida por outra. Só a taxa conta como gasto.</p>');
+    } else if (key === 'r-third') {
+      const ts = l.filter(t => t.type === 'third');
+      title = `Gastos de terceiros em ${mn}${an}`;
+      const g = {}; for (const t of ts) (g[t.person || '?'] = g[t.person || '?'] || []).push(t);
+      body = Object.entries(g).map(([n, x]) => detGroup(esc(n), sumAmt(x), x, 'date')).join('') || '<div class="empty">Nada neste mês.</div>';
+      body += detRow('Total', sumAmt(ts), '', true);
+    } else {
+      const ts = l.filter(t => t.type === 'recv');
+      one(`Recebido de terceiros em ${mn}`, ts, 'pos', sumAmt(ts));
+    }
+  } else if (key.startsWith('c-')) {
     const s = C.compMonth(txFor(ym), ym), l = s.list;
     if (key === 'c-inc') {
       const ins = l.filter(t => t.type === 'in');
@@ -418,18 +454,17 @@ function renderMes() {
         return `<div class="row${over ? ' over' : ''}${S.fc === n ? ' sel' : ''}"><button class="link" data-cat="${esc(n)}">${esc(n)}</button><span class="vl">${b ? `${fmt(v)} de ${fmt(b)}` : fmt(v)}</span><div class="mt"><i style="width:${w.toFixed(1)}%"></i></div><div class="bd">Limite <input data-bud="${esc(n)}" inputmode="decimal" placeholder="sem limite" value="${b ? esc(b.toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" aria-label="Limite de ${esc(n)}"><span>${b ? (over ? 'passou ' + fmt(v - b) : 'restam ' + fmt(b - v)) : ''}</span></div></div>`; }).join('') : '<div class="empty">Seus gastos do mês aparecem aqui por categoria.</div>'}
       </section>
       <section><h2>Resumo</h2>
-        <div class="row"><span>Receitas</span><span class="vl pos">${fmt(s.inc)}</span></div>
+        ${detLink('Receitas', s.inc, 'pos', 'c-inc')}
         ${(() => { const ls = list.filter(t => !S.fa || t.acct === S.fa); const est = C.r2(-ls.filter(t => t.type === 'out' && t.amount < 0).reduce((x, t) => x + t.amount, 0)); const gross = C.r2(ls.filter(t => t.type === 'out' && t.amount > 0).reduce((x, t) => x + t.amount, 0));
-          return `<div class="row"><span>Compras e contas</span><span class="vl neg">${fmt(gross)}</span></div>
-        <div class="row"><button class="link" data-act="estornos" style="padding:0;text-align:left;color:inherit;min-height:0">Estornos (dinheiro devolvido)</button><span class="vl pos">${est ? '− ' + fmt(est) : fmt(0)}</span></div>
-        <div class="row"><span><b>Meus gastos</b> (compras − estornos)</span><span class="vl neg"><b>${fmt(gross - est)}</b></span></div>`; })()}
-        <div class="row"><span>Custo de rolagem (taxas)</span><span class="vl neg">${fmt(s.fee)}</span></div>
-        <div class="row"><span>Dívida rolada (não é gasto novo)</span><span class="vl">${fmt(s.roll)}</span></div>
-        <div class="row"><span>Gastos de terceiros no seu cartão</span><span class="vl">${fmt(s.third)}</span></div>
-        <div class="row"><span>Recebido de terceiros</span><span class="vl">${fmt(s.recv)}</span></div>
+          return detLink('Compras e contas', gross, 'neg', 'r-gross') + detLink('Estornos (dinheiro devolvido)', est, 'pos', 'r-est') + detLink('<b>Meus gastos</b> (compras − estornos)', C.r2(gross - est), 'neg', 'r-exp'); })()}
+        ${detLink('Custo de rolagem (taxas)', s.fee, 'neg', 'r-fee')}
+        ${detLink('Dívida rolada (não é gasto novo)', s.roll, '', 'r-roll')}
+        ${detLink('Gastos de terceiros no seu cartão', s.third, '', 'r-third')}
+        ${detLink('Recebido de terceiros', s.recv, '', 'r-recv')}
         <p class="note">Quer saber quanto sai da conta e quando? Toque em <b>Por pagamento</b> lá em cima.</p>
         <div class="tools"><button data-act="pdf">Importar fatura (PDF)</button></div>
       </section></div>
+      ${calHtml(list, ym)}
       <section><h2>Lançamentos de ${mn}</h2>
       ${fix.length ? `<div class="fixbar"><span>${fix.length} fixo${fix.length > 1 ? 's' : ''} de ${mName(C.addMonths(ym, -1))} ainda não lançado${fix.length > 1 ? 's' : ''} neste mês (${esc(fix.slice(0, 3).map(t => t.desc || t.cat).join(', '))}${fix.length > 3 ? '…' : ''}).</span><button data-act="fixed">Lançar fixos</button></div>` : ''}
       ${filterTools()}
@@ -456,6 +491,24 @@ function renderMes() {
       </section></div>
       <section><h2>Lançamentos que pesam em ${mn}</h2>${filterTools()}<div id="list">${listHtml(c.list, 'payDate')}</div></section>`;
   }
+}
+function filterCal(list) { return list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc)); }
+const kfmt = v => { const a = Math.abs(v); return (v < 0 ? '−' : '') + (a >= 1000 ? (a / 1000).toFixed(a >= 10000 ? 0 : 1).replace('.', ',') + 'k' : Math.round(a)); };
+function calHtml(list, ym) {
+  const day = {};
+  for (const t of filterCal(list)) { if (!t.date.startsWith(ym)) continue; const e = C.effect(t).exp; if (e) day[t.date] = (day[t.date] || 0) + e; }
+  const [y, m] = ym.split('-').map(Number), n = new Date(y, m, 0).getDate(), first = new Date(y, m - 1, 1).getDay();
+  const mx = Math.max(1, ...Object.values(day)), td = today();
+  let cells = '';
+  for (let i = 0; i < first; i++) cells += '<div></div>';
+  for (let d = 1; d <= n; d++) {
+    const ds = `${ym}-${String(d).padStart(2, '0')}`, v = C.r2(day[ds] || 0), a = v > 0 ? 0.12 + 0.55 * v / mx : 0;
+    cells += `<div class="cd${ds === td ? ' hoje' : ''}${ds > td ? ' fut' : ''}" data-fig="d-${ds}" role="button" tabindex="0" aria-label="${dBr(ds)}: ${fmt(v)}"${a ? ` style="background:rgba(240,128,60,${a.toFixed(2)})"` : ''}><b>${d}</b>${v ? `<span>${kfmt(v)}</span>` : ''}</div>`;
+  }
+  const tot = C.r2(Object.values(day).reduce((x, v) => x + v, 0));
+  return `<section><h2>Calendário de gastos${S.fc ? ' · ' + esc(S.fc) : ''}${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
+    <p class="note" style="margin-top:-6px">Quanto você gastou em cada dia (pela data da compra, em reais). Toque no dia para ver os lançamentos. Total: ${fmt(tot)}.</p>
+    <div class="cal">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(w => `<i>${w}</i>`).join('')}${cells}</div></section>`;
 }
 function filterTools() {
   return `<div class="tools"><input type="search" id="q" placeholder="Buscar" value="${esc(S.q)}" aria-label="Buscar">

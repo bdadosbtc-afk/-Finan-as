@@ -51,6 +51,10 @@ h1{font-size:clamp(28px,4.4vw,46px);line-height:1.08;margin:18px 0 4px;text-wrap
 .fg[data-fig]{cursor:pointer;position:relative;transition:transform .1s}.fg[data-fig]:active{transform:scale(.97)}
 .fg[data-fig]::after{content:'›';position:absolute;right:12px;top:8px;font-size:20px;color:var(--bmute)}
 .detw{padding:20px;overflow:auto;max-height:calc(100dvh - 24px)}.deth{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.cal>i{font-style:normal;text-align:center;font-size:12px;color:var(--mute);padding:2px 0}
+.cd{min-height:54px;border:1px solid var(--line);border-radius:8px;padding:4px 3px;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;overflow:hidden}
+.cd b{font-size:12px;font-weight:500;color:var(--mute)}.cd span{font-size:12px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cd.fut{opacity:.55}.cd.hoje{border-color:var(--acc);border-width:2px}.cd:active{transform:scale(.95)}
 .dg{border-bottom:1px solid var(--line)}.dg summary{display:flex;justify-content:space-between;gap:12px;padding:12px 0;cursor:pointer;list-style:none}
 .dg summary::-webkit-details-marker{display:none}.dg summary>span:first-child::before{content:'▸ ';color:var(--mute)}.dg[open] summary>span:first-child::before{content:'▾ '}
 .dg summary .vl{white-space:nowrap;font-variant-numeric:tabular-nums}.dg[open]{padding-bottom:12px}
