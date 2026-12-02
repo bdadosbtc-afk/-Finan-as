@@ -528,20 +528,25 @@ function buildImportItems() {
 }
 function choiceOf(t) {
   if (t.type === 'roll') return t.target && t.target.kind === 'fatura' ? 'r:f:' + t.target.acct : t.target && t.target.kind === 'divida' ? 'r:d' : 'r:?';
-  if (t.type === 'third') return 't:' + t.person;
+  if (t.type === 'third' || t.type === 'recv') return 't:' + t.person;
   if (t.type === 'in') return 'i:' + (t.cat || 'Outros');
   return 'c:' + (t.cat || 'Outros');
 }
-function choiceOptions(sel, acctId) {
+function choiceOptions(sel, acctId, incoming) {
   const pp = [...new Set(txArr.filter(t => t.person).map(t => t.person))];
+  if (sel && sel.startsWith('t:') && sel !== 't:+' && !pp.includes(sel.slice(2))) pp.unshift(sel.slice(2));
   const opt = (v, l) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`;
+  const ent = `<optgroup label="Entrada (receita)">${CATS_IN.map(c => opt('i:' + c, c)).join('')}</optgroup>`;
+  const skip = `<optgroup label="Não importar">${opt('x:Entre minhas contas', 'Transferência entre minhas contas')}${opt('x:Pagamento de cartão', 'Pagamento de fatura de cartão')}</optgroup>`;
+  if (incoming) {
+    // dinheiro que entrou: receita, alguém te pagando de volta, estorno de compra ou transferência sua
+    return ent + `<optgroup label="Alguém me pagando (não é receita)">${pp.map(p => opt('t:' + p, 'Recebido de ' + p)).join('')}${opt('t:+', 'Outra pessoa…')}</optgroup>`
+      + `<optgroup label="Estorno de gasto">${CATS_OUT.map(c => opt('c:' + c, 'Estorno · ' + c)).join('')}</optgroup>` + skip;
+  }
   let h = `<optgroup label="Gasto meu">${CATS_OUT.map(c => opt('c:' + c, c)).join('')}</optgroup>`;
   h += `<optgroup label="Rolagem (pagou dívida)">${accts().filter(a => C.isCard(a) && a.id !== acctId).map(a => opt('r:f:' + a.id, 'Pagou fatura do ' + a.name)).join('')}${opt('r:d', 'Pagou boleto de dívida')}${opt('r:?', 'Rolagem (definir depois)')}</optgroup>`;
-  h += `<optgroup label="Entrada">${CATS_IN.map(c => opt('i:' + c, c)).join('')}</optgroup>`;
-  h += `<optgroup label="Não importar">${opt('x:Entre minhas contas', 'Transferência entre minhas contas')}${opt('x:Pagamento de cartão', 'Pagamento de fatura de cartão')}</optgroup>`;
   h += `<optgroup label="Gasto de terceiro">${pp.map(p => opt('t:' + p, 'De ' + p)).join('')}${opt('t:+', 'Outra pessoa…')}</optgroup>`;
-  if (sel && sel.startsWith('t:') && sel !== 't:+' && !pp.includes(sel.slice(2))) h = h.replace('<optgroup label="Gasto de terceiro">', `<optgroup label="Gasto de terceiro">${opt(sel, 'De ' + sel.slice(2))}`);
-  return h;
+  return h + ent + skip;
 }
 function renderImport() {
   const I = S.imp;
@@ -565,7 +570,7 @@ function renderImport() {
       <p class="note" style="margin-bottom:0">${items.length} lançamentos. ${ok}${I.f.prepaid ? `<br>Você adiantou ${fmt(I.f.prepaid.amount)} desta fatura em ${dBr(I.f.prepaid.date)}; o app desconta do valor a pagar${I.f.toPay ? ` (${fmt(I.f.toPay)})` : ''}.` : ''}${xs ? `<br>${xs} ficaram desmarcados por serem transferência entre suas contas ou pagamento de fatura (o cartão já conta esses gastos).` : ''}${I.f.balance ? `<br>Saldo em conta em ${dBr(I.f.balance.date)}: ${fmt(I.f.balance.value)}. Vai ser usado nos alertas.` : ''}${rolls.length ? `<br>${rolls.length} parecem rolagem (Pix no cartão), em laranja: diga o que cada um pagou.` : ''}${dups ? `<br>${dups} já ${dups > 1 ? 'estavam lançados e ficaram' : 'estava lançado e ficou'} desmarcado${dups > 1 ? 's' : ''}.` : ''}${fut ? `<br>As compras parceladas vão gerar ${fut} parcela${fut > 1 ? 's' : ''} prevista${fut > 1 ? 's' : ''} nas próximas faturas.` : ''}</p></div>
     <div class="scroll imp"><table><thead><tr><th></th><th>Lançamento e o que é</th><th class="num">Valor</th></tr></thead><tbody>
     ${items.map((it, i) => `<tr class="${it.choice.startsWith('r:') ? 'r' : ''}${it.dup || it.choice.startsWith('x:') ? ' dup' : ''}"><td><input type="checkbox" data-pi="${i}"${it.on ? ' checked' : ''} aria-label="Importar"></td><td><span class="note">${dBr(it.pdate)}</span> ${esc(it.desc)}${it.inst ? ` <span class="tag">${it.inst[0]}/${it.inst[1]}</span>` : ''}${it.dup ? ' <span class="tag">já lançado</span>' : ''}
-      <select style="margin-top:6px;min-height:38px;width:100%;max-width:320px" data-pc="${i}" aria-label="O que é">${choiceOptions(it.choice, I.acct)}</select>${it.choice === 't:+' ? `<input data-pp="${i}" placeholder="Nome da pessoa" value="${esc(it.person)}" style="margin-top:6px;min-height:38px;width:100%;max-width:320px">` : ''}</td>
+      <select style="margin-top:6px;min-height:38px;width:100%;max-width:320px" data-pc="${i}" aria-label="O que é">${choiceOptions(it.choice, I.acct, it.amount < 0)}</select>${it.choice === 't:+' ? `<input data-pp="${i}" placeholder="Nome da pessoa" value="${esc(it.person)}" style="margin-top:6px;min-height:38px;width:100%;max-width:320px">` : ''}</td>
       <td class="num">${it.amount < 0 ? `<span class="pos">+ ${fmt(-it.amount)}</span>` : `<span class="neg">${fmt(it.amount)}</span>`}</td></tr>`).join('')}
     </tbody></table></div>
     <div class="tools" style="margin-top:16px"><button class="go" data-act="impgo"${!sel.length || !I.acct ? ' disabled' : ''}>Importar ${sel.length} lançamento${sel.length === 1 ? '' : 's'}</button><button data-act="impclose">Cancelar</button></div>
@@ -580,7 +585,11 @@ function txFromChoice(base, choice, person) {
     t.type = 'roll'; t.fee = +base.fee || 0;
     if (choice.startsWith('r:f:')) { const a = acct(choice.slice(4)); t.target = { kind: 'fatura', acct: choice.slice(4), due: C.nextDue(a, base.pdate || base.date) }; }
     else t.target = { kind: choice === 'r:d' ? 'divida' : '?' };
-  } else if (choice.startsWith('t:')) { t.type = 'third'; t.person = choice === 't:+' ? (person || 'Sem nome').trim() : choice.slice(2); }
+  } else if (choice.startsWith('t:')) {
+    // entrada vinda de alguém = recebimento (abate o que a pessoa deve); saída = gasto de terceiro no seu cartão
+    t.person = choice === 't:+' ? (person || 'Sem nome').trim() : choice.slice(2);
+    if (t.amount < 0) { t.type = 'recv'; t.amount = -t.amount; } else t.type = 'third';
+  }
   return t;
 }
 function doImport() {
