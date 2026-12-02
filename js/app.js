@@ -173,7 +173,7 @@ const ro = new ResizeObserver(() => drawFn && drawFn());
 function chart(fn) { drawFn = fn; const box = $('#chartBox'); if (box) { ro.disconnect(); ro.observe(box); fn(); } }
 function svgColors(svg) {
   const cs = getComputedStyle(svg);
-  return { ink: cs.getPropertyValue('--bink').trim(), mute: cs.getPropertyValue('--bmute').trim(), inc: cs.getPropertyValue('--inc').trim(), acc: '#ff7a1a' };
+  return { ink: cs.getPropertyValue('--bink').trim(), mute: cs.getPropertyValue('--bmute').trim(), inc: cs.getPropertyValue('--inc').trim(), acc: cs.getPropertyValue('--acc').trim() || '#ffd000' };
 }
 // Barras agrupadas (a = entradas, b = saídas) com linha opcional (net).
 function bars(svg, rows, { line = true, labels } = {}) {
@@ -509,7 +509,7 @@ function calHtml(list, ym) {
   for (let i = 0; i < first; i++) cells += '<div></div>';
   for (let d = 1; d <= n; d++) {
     const ds = `${ym}-${String(d).padStart(2, '0')}`, v = C.r2(day[ds] || 0), a = v > 0 ? 0.12 + 0.55 * v / mx : 0;
-    cells += `<div class="cd${ds === td ? ' hoje' : ''}${ds > td ? ' fut' : ''}" data-fig="d-${ds}" role="button" tabindex="0" aria-label="${dBr(ds)}: ${fmt(v)}"${a ? ` style="background:rgba(240,128,60,${a.toFixed(2)})"` : ''}><b>${d}</b>${v ? `<span>${kfmt(v)}</span>` : ''}</div>`;
+    cells += `<div class="cd${ds === td ? ' hoje' : ''}${ds > td ? ' fut' : ''}" data-fig="d-${ds}" role="button" tabindex="0" aria-label="${dBr(ds)}: ${fmt(v)}"${a ? ` style="background:rgba(255,208,0,${(a * 0.75).toFixed(2)})"` : ''}><b>${d}</b>${v ? `<span>${kfmt(v)}</span>` : ''}</div>`;
   }
   const tot = C.r2(Object.values(day).reduce((x, v) => x + v, 0));
   return `<section><h2>Calendário de gastos${S.fc ? ' · ' + esc(S.fc) : ''}${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
