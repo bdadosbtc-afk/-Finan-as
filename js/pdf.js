@@ -45,15 +45,29 @@ export async function pdfLines(buf, password) {
       if (ln) out.push(ln);
     }
   }
-  return out.map(l => {
+  const texts = [], raw = [];
+  for (const l of out) {
     l.items.sort((a, b) => a.x - b.x);
     let s = '', end = -1e9;
+    const parts = [];
     for (const it of l.items) {
       if (s && it.x - end > 1.2 && !/\s$/.test(s)) s += ' ';
-      s += it.s; end = it.x + it.w;
+      s += it.s;
+      // partes = blocos de texto separados por espaço largo (colunas)
+      end = it.x + it.w;
+      if (!it.s.trim()) continue;
+      const pl = parts[parts.length - 1];
+      if (pl && it.x - pl.r < 4) { pl.s += (it.x - pl.r > 1.2 && !/\s$/.test(pl.s) ? ' ' : '') + it.s; pl.r = it.x + it.w; }
+      else parts.push({ x: it.x, r: it.x + it.w, s: it.s });
+      end = it.x + it.w;
     }
-    return s.replace(/\s+/g, ' ').trim();
-  }).filter(Boolean);
+    s = s.replace(/\s+/g, ' ').trim();
+    if (!s) continue;
+    for (const p of parts) p.s = p.s.replace(/\s+/g, ' ').trim();
+    texts.push(s); raw.push(parts.filter(p => p.s));
+  }
+  texts.raw = raw;
+  return texts;
 }
 
 const clean = s => s.replace(/\*/g, ' ').replace(/\s+/g, ' ').trim();
@@ -203,7 +217,70 @@ export function parseAlelo(lines) {
   return { bank: 'Alelo', acctType: 'voucher', statement: true, card, close: null, due: null, from: ds[0], to: ds[ds.length - 1], total: null, items };
 }
 
-export const PARSERS = [parseNubank, parseItau, parseAlelo];
+// Extrato de conta corrente Itaú (colunas: Data, Lançamentos, Descrição, Valor, Saldo).
+const AMT = /^-?[\d.]+,\d{2}$/;
+const norm = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+export function parseItauConta(lines) {
+  const txt = lines.join('\n'), raw = lines.raw;
+  if (!raw || !/Extrato conta corrente/i.test(txt) || !/ag[eê]ncia/i.test(txt)) return null;
+  const name = norm((lines[0] || '').replace(/CPF.*$/, '')).trim();
+  const nameKey = name.split(' ').slice(0, 3).join(' ');
+  let col = null, last = null;
+  const items = [];
+  const add = (it, parts) => {
+    for (const p of parts) {
+      if (AMT.test(p.s)) continue;
+      if (p.x >= col.L - 2 && p.x < col.D - 2) it.lanc = (it.lanc + ' ' + p.s).trim();
+      else if (p.x >= col.D - 2 && p.x < col.V - 40) it.who = (it.who + ' ' + p.s).trim();
+    }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i], parts = raw[i];
+    if (/^Posi[cç][aã]o consolidada/i.test(l)) break;
+    if (/^Data Lan[cç]amentos/i.test(l)) {
+      const f = re => (parts.find(p => re.test(p.s)) || {}).x;
+      col = { L: f(/^Lan/), D: f(/^Descri/), V: f(/^Valor/), S: f(/^Saldo/) };
+      if (!col.L || !col.D || !col.S) col = null;
+      last = null; continue;
+    }
+    if (!col) continue;
+    const d = parts[0] && parts[0].s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+    if (d) {
+      const amts = parts.filter(p => AMT.test(p.s) && p.r < col.S + 5);
+      if (!amts.length) { last = null; continue; } // linha só de saldo
+      last = { pdate: `${d[3]}-${d[2]}-${d[1]}`, lanc: '', who: '', v: parseVal(amts[0].s) };
+      last.date = last.pdate;
+      add(last, parts.slice(1));
+      items.push(last);
+    } else if (last) add(last, parts);
+  }
+  if (!items.length) return null;
+  // Valor igual que entra em mais de um mês, vindo do seu nome = provável salário (portabilidade).
+  const ownIn = {};
+  const own = it => nameKey && norm(it.who).startsWith(nameKey);
+  for (const it of items) if (it.v > 0 && own(it) && /TED/i.test(it.lanc)) (ownIn[it.v.toFixed(2)] = ownIn[it.v.toFixed(2)] || new Set()).add(it.date.slice(0, 7));
+  const out = items.map(it => {
+    const L = norm(it.lanc), W = norm(it.who);
+    const r = { pdate: it.pdate, date: it.date, amount: -it.v, inst: null, info: '', md: 'bank', bank: true, def: 'Outros' };
+    r.orig = (it.who + ' ' + it.lanc).trim() || it.lanc;
+    const cap = s => s.charAt(0) + s.slice(1).toLowerCase();
+    r.desc = clean(it.lanc ? cap(it.lanc) + (it.who && !/NOME_CLIENTE/.test(it.who) ? ': ' + it.who : '') : it.who);
+    if (/PAGAMENTO DE FATURA/.test(L) || (/BOLETO/.test(L) && /ITAU|NUBANK|NU PAGAMENTOS|BANCO INTER|MERCADO ?PAGO/.test(W))) r.choice = 'x:Pagamento de cartão';
+    else if (own(it) && /PIX|TED|TRANSF|DOC/.test(L)) r.choice = it.v > 0 && /TED/.test(L) && ownIn[it.v.toFixed(2)].size > 1 ? 'i:Salário' : 'x:Entre minhas contas';
+    else if (/RENDIMENTO/.test(L)) r.choice = 'i:Investimentos';
+    else if (it.v > 0) r.choice = 'i:Outros';
+    else if (/JUROS|IOF|IMPOSTO|TARIFA|ENCARGO/.test(L + ' ' + W)) r.choice = 'c:Juros, taxas e impostos';
+    else if (/FINANC/.test(L + ' ' + W)) { r.def = /VEIC/.test(W) ? 'Transporte' : 'Outros'; r.fixed = true; }
+    else if (/SAQUE/.test(L)) r.desc = 'Saque';
+    return r;
+  });
+  const sal = txt.match(/Saldo em conta\s*R\$\s*(-?[\d.]+,\d{2})/i), em = txt.match(/Emitido em:\s*(\d{2})\/(\d{2})\/(\d{4})/);
+  const ds = out.map(i => i.date).sort();
+  return { bank: 'Itaú', acctType: 'bank', statement: true, close: null, due: null, from: ds[0], to: ds[ds.length - 1], total: null,
+    balance: sal ? { value: parseVal(sal[1]), date: em ? `${em[3]}-${em[2]}-${em[1]}` : ds[ds.length - 1] } : null, items: out };
+}
+
+export const PARSERS = [parseNubank, parseItauConta, parseItau, parseAlelo];
 
 export function parseAny(lines) {
   for (const P of PARSERS) { const r = P(lines); if (r && r.items.length) return r; }
@@ -214,7 +291,7 @@ export function parseAny(lines) {
 const KW = [
   [/RECARGAPAY|BANCO ?INTER|PICPAY|\bPIX\b/i, 'Pix no cartão'],
   [/COMBUST|POSTO|SHELL|IPIRANGA|PETROBRAS|ALLPARK|ESTACION|UBER|AUTOCENTER|AUTO ?PECAS|PNEU|DETRAN/i, 'Transporte'],
-  [/ODONTO|DROGA|FARMA|PANVEL|HOSPITAL|CLINIC|LABORAT|UNIMED/i, 'Saúde'],
+  [/SMARTFIT|SMART FIT|ACADEMIA|ODONTO|DROGA|FARMA|PANVEL|HOSPITAL|CLINIC|LABORAT|UNIMED/i, 'Saúde'],
   [/APPLE\.COM|NETFLIX|SPOTIFY|DISNEY|PRIME ?VIDEO|GOOGLE|YOUTUBE|HBO|DEEZER|ICLOUD/i, 'Assinaturas'],
   [/IFOOD|IFD\*|RESTAUR|LANCH|BURGER|PIZZ|PADARIA/i, 'Restaurantes'],
   [/SUPERMERC|ATACAD|ASSAI|CARREFOUR|HORTI|DISTRIBUIDORA/i, 'Mercado'],
@@ -231,7 +308,7 @@ export function guessChoice(it, rules) {
   const w = (it.info.split(' ')[0] || '').toLowerCase();
   const learned = rules && rules[mkey(it.orig)];
   if (learned) return learned;
-  if (w === 'money' || KW[0][0].test(it.orig)) return 'r:?';
+  if (!it.bank && (w === 'money' || KW[0][0].test(it.orig))) return 'r:?';
   const base = it.estOf || it.orig;
   for (const [re, c] of KW.slice(1)) if (re.test(base)) return 'c:' + c;
   if (ITAU[w]) return 'c:' + ITAU[w];

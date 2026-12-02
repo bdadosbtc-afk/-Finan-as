@@ -441,7 +441,7 @@ function renderMais() {
     <div class="tools"><input id="cashVal" inputmode="decimal" placeholder="0,00" value="${S.cfg.cash ? esc((+S.cfg.cash.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" style="width:10em"><button data-act="savecash">Salvar</button><span class="note">${S.cfg.cash ? 'em ' + dBrY(S.cfg.cash.date) : ''}</span></div>
     <h2 style="margin-top:28px">Importar</h2>
     <div class="tools"><button class="go" data-act="pdf">Importar fatura (PDF)</button></div>
-    <p class="note">Faturas do Itaú e do Nubank e extrato do Alelo. A leitura acontece no seu aparelho; o PDF não é enviado para lugar nenhum.</p>
+    <p class="note">Faturas do Itaú e do Nubank, extrato da conta Itaú e do Alelo. A leitura acontece no seu aparelho; o PDF não é enviado para lugar nenhum.</p>
     <details><summary>Colar CSV (da página antiga do Claude ou de planilha)</summary>
       <p class="note">Aceita o "Copiar CSV de tudo" da página antiga, ou linhas <b>data;descrição;valor;categoria</b> (valor negativo = despesa).</p>
       <label>Cartão para os lançamentos "Crédito"<select id="csvCard">${accts().filter(C.isCard).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
@@ -475,9 +475,10 @@ async function openPdf(password) {
   try {
     const lines = await pdfLines(pdfBuf, password);
     const f = parseAny(lines);
-    if (!f) { S.imp = { error: 'Não reconheci lançamentos neste PDF. Por enquanto a leitura funciona com faturas do Itaú e do Nubank e extrato do Alelo.' }; return render(); }
+    if (!f) { S.imp = { error: 'Não reconheci lançamentos neste PDF. Por enquanto a leitura funciona com faturas do Itaú e do Nubank, extrato da conta Itaú e do Alelo.' }; return render(); }
     const match = accts().find(a => (f.acctType ? a.type === f.acctType : C.isCard(a)) && a.name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(f.bank.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')));
-    S.imp = { f, acct: match ? match.id : '', items: [] };
+    const same = f.acctType ? accts().filter(a => a.type === f.acctType) : [];
+    S.imp = { f, acct: match ? match.id : same.length === 1 ? same[0].id : '', items: [] };
     buildImportItems();
     render();
   } catch (e) {
@@ -499,7 +500,7 @@ function buildImportItems() {
     // lançamento manual parecido (mesma conta, mesmo vencimento, mesmo valor) = provável duplicado
     const manual = !existing && txArr.find(t => t.acct === acctId && t.payDate === (f.due || it.date) && Math.abs(Math.abs(t.amount) - Math.abs(it.amount)) < 0.005 && !t.src);
     const dup = (existing && !existing.planned) || !!(manual && !manual.planned);
-    return { ...it, id, g, choice, auto: choice, on: !dup, dup, replace: manual && manual.planned ? manual.id : null, person: '' };
+    return { ...it, id, g, choice, auto: choice, on: !dup && !choice.startsWith('x:'), dup, replace: manual && manual.planned ? manual.id : null, person: '' };
   });
 }
 function choiceOf(t) {
@@ -514,6 +515,7 @@ function choiceOptions(sel, acctId) {
   let h = `<optgroup label="Gasto meu">${CATS_OUT.map(c => opt('c:' + c, c)).join('')}</optgroup>`;
   h += `<optgroup label="Rolagem (pagou dívida)">${accts().filter(a => C.isCard(a) && a.id !== acctId).map(a => opt('r:f:' + a.id, 'Pagou fatura do ' + a.name)).join('')}${opt('r:d', 'Pagou boleto de dívida')}${opt('r:?', 'Rolagem (definir depois)')}</optgroup>`;
   h += `<optgroup label="Entrada">${CATS_IN.map(c => opt('i:' + c, c)).join('')}</optgroup>`;
+  h += `<optgroup label="Não importar">${opt('x:Entre minhas contas', 'Transferência entre minhas contas')}${opt('x:Pagamento de cartão', 'Pagamento de fatura de cartão')}</optgroup>`;
   h += `<optgroup label="Gasto de terceiro">${pp.map(p => opt('t:' + p, 'De ' + p)).join('')}${opt('t:+', 'Outra pessoa…')}</optgroup>`;
   if (sel && sel.startsWith('t:') && sel !== 't:+' && !pp.includes(sel.slice(2))) h = h.replace('<optgroup label="Gasto de terceiro">', `<optgroup label="Gasto de terceiro">${opt(sel, 'De ' + sel.slice(2))}`);
   return h;
@@ -531,13 +533,14 @@ function renderImport() {
   const items = I.items, sel = items.filter(i => i.on);
   const net = C.r2(I.f.items.reduce((s, i) => s + i.amount, 0));
   const ok = I.f.total == null ? '' : Math.abs(net - I.f.total) < 0.02 ? `<span class="pos">A soma confere com o total da fatura (${fmt(I.f.total)}).</span>` : `<span class="neg">A soma lida (${fmt(net)}) difere do total da fatura (${fmt(I.f.total)}). Confira.</span>`;
+  const xs = items.filter(i => i.choice.startsWith('x:')).length;
   const rolls = items.filter(i => i.choice.startsWith('r:')), dups = items.filter(i => i.dup).length;
   const fut = items.filter(i => i.inst && i.inst[0] < i.inst[1] && !i.cancelled).reduce((s, i) => s + (i.inst[1] - i.inst[0]), 0);
   $('#main').innerHTML = `<div class="card" style="margin-bottom:16px">
       <label>${I.f.statement ? 'Conta deste extrato' : 'Cartão desta fatura'}<select id="impAcct"><option value="">Escolha…</option>${accts().filter(a => I.f.acctType ? a.type === I.f.acctType : C.isCard(a)).map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="+">${I.f.statement ? 'Nova conta' : 'Novo cartão'}: ${esc(I.f.bank)}</option></select></label>
-      <p class="note" style="margin-bottom:0">${items.length} lançamentos. ${ok}${I.f.prepaid ? `<br>Você adiantou ${fmt(I.f.prepaid.amount)} desta fatura em ${dBr(I.f.prepaid.date)}; o app desconta do valor a pagar${I.f.toPay ? ` (${fmt(I.f.toPay)})` : ''}.` : ''}${rolls.length ? `<br>${rolls.length} parecem rolagem (Pix no cartão), em laranja: diga o que cada um pagou.` : ''}${dups ? `<br>${dups} já ${dups > 1 ? 'estavam lançados e ficaram' : 'estava lançado e ficou'} desmarcado${dups > 1 ? 's' : ''}.` : ''}${fut ? `<br>As compras parceladas vão gerar ${fut} parcela${fut > 1 ? 's' : ''} prevista${fut > 1 ? 's' : ''} nas próximas faturas.` : ''}</p></div>
+      <p class="note" style="margin-bottom:0">${items.length} lançamentos. ${ok}${I.f.prepaid ? `<br>Você adiantou ${fmt(I.f.prepaid.amount)} desta fatura em ${dBr(I.f.prepaid.date)}; o app desconta do valor a pagar${I.f.toPay ? ` (${fmt(I.f.toPay)})` : ''}.` : ''}${xs ? `<br>${xs} ficaram desmarcados por serem transferência entre suas contas ou pagamento de fatura (o cartão já conta esses gastos).` : ''}${I.f.balance ? `<br>Saldo em conta em ${dBr(I.f.balance.date)}: ${fmt(I.f.balance.value)}. Vai ser usado nos alertas.` : ''}${rolls.length ? `<br>${rolls.length} parecem rolagem (Pix no cartão), em laranja: diga o que cada um pagou.` : ''}${dups ? `<br>${dups} já ${dups > 1 ? 'estavam lançados e ficaram' : 'estava lançado e ficou'} desmarcado${dups > 1 ? 's' : ''}.` : ''}${fut ? `<br>As compras parceladas vão gerar ${fut} parcela${fut > 1 ? 's' : ''} prevista${fut > 1 ? 's' : ''} nas próximas faturas.` : ''}</p></div>
     <div class="scroll imp"><table><thead><tr><th></th><th>Lançamento e o que é</th><th class="num">Valor</th></tr></thead><tbody>
-    ${items.map((it, i) => `<tr class="${it.choice.startsWith('r:') ? 'r' : ''}${it.dup ? ' dup' : ''}"><td><input type="checkbox" data-pi="${i}"${it.on ? ' checked' : ''} aria-label="Importar"></td><td><span class="note">${dBr(it.pdate)}</span> ${esc(it.desc)}${it.inst ? ` <span class="tag">${it.inst[0]}/${it.inst[1]}</span>` : ''}${it.dup ? ' <span class="tag">já lançado</span>' : ''}
+    ${items.map((it, i) => `<tr class="${it.choice.startsWith('r:') ? 'r' : ''}${it.dup || it.choice.startsWith('x:') ? ' dup' : ''}"><td><input type="checkbox" data-pi="${i}"${it.on ? ' checked' : ''} aria-label="Importar"></td><td><span class="note">${dBr(it.pdate)}</span> ${esc(it.desc)}${it.inst ? ` <span class="tag">${it.inst[0]}/${it.inst[1]}</span>` : ''}${it.dup ? ' <span class="tag">já lançado</span>' : ''}
       <select style="margin-top:6px;min-height:38px;width:100%;max-width:320px" data-pc="${i}" aria-label="O que é">${choiceOptions(it.choice, I.acct)}</select>${it.choice === 't:+' ? `<input data-pp="${i}" placeholder="Nome da pessoa" value="${esc(it.person)}" style="margin-top:6px;min-height:38px;width:100%;max-width:320px">` : ''}</td>
       <td class="num">${it.amount < 0 ? `<span class="pos">+ ${fmt(-it.amount)}</span>` : `<span class="neg">${fmt(it.amount)}</span>`}</td></tr>`).join('')}
     </tbody></table></div>
@@ -560,13 +563,14 @@ function doImport() {
   const I = S.imp, f = I.f, a = acct(I.acct);
   const puts = [], dels = [];
   let learned = false;
-  for (const it of I.items.filter(i => i.on)) {
+  for (const it of I.items.filter(i => i.on && !i.choice.startsWith('x:'))) {
     if (it.choice === 't:+' && !it.person.trim()) { toast('Digite o nome da pessoa em "Outra pessoa".'); return; }
     if (it.choice !== it.auto && it.choice.startsWith('c:') && !it.auto.startsWith('r:') && !it.juros && it.amount > 0) { S.cfg.rules[mkey(it.orig)] = it.choice; learned = true; }
     const existing = S.txs.get(it.id);
     const base = { id: it.id, amount: it.amount, date: it.date, pdate: it.pdate, payDate: f.due || it.date, desc: it.desc.slice(0, 80), acct: a.id, orig: it.orig.slice(0, 80), src: 'fatura', ts: Date.now(), planned: false };
     if (existing && existing.fee) base.fee = existing.fee;
     if (it.inst) { base.inst = { n: it.inst[0], t: it.inst[1], g: it.g }; }
+    if (it.fixed) { base.fixed = true; base.series = 's_' + C.hash(a.id + '|' + it.orig.replace(/\d+\/\d+/g, '')); }
     const t = txFromChoice(base, it.choice, it.person);
     puts.push(t);
     if (it.replace) dels.push(it.replace);
@@ -588,6 +592,7 @@ function doImport() {
     puts.push({ id: 'p_' + C.hash(a.id + '|' + f.due), type: 'pay', amount: f.prepaid.amount, date: f.prepaid.date, payDate: f.prepaid.date, acct: bank, desc: 'Adiantamento da fatura ' + a.name + ' de ' + dBr(f.due), target: { kind: 'fatura', acct: a.id, due: f.due }, src: 'fatura', ts: Date.now() });
   }
   store.batch(puts, dels);
+  if (f.balance && (!S.cfg.cash || !S.cfg.cash.date || S.cfg.cash.date <= f.balance.date)) { S.cfg.cash = { ...f.balance }; learned = true; }
   if (learned) saveCfg();
   const months = {}; for (const t of puts.filter(t => !t.planned)) months[t.date.slice(0, 7)] = (months[t.date.slice(0, 7)] || 0) + 1;
   const best = Object.entries(months).sort((x, y) => y[1] - x[1])[0];
@@ -784,7 +789,7 @@ document.addEventListener('change', e => {
   if (t.id === 'ft') { S.ft = t.value; render(); }
   else if (t.dataset.bud) { const v = C.parseVal(t.value); if (v > 0) S.cfg.budgets[t.dataset.bud] = v; else delete S.cfg.budgets[t.dataset.bud]; saveCfg(); render(); }
   else if (t.dataset.pi) { S.imp.items[+t.dataset.pi].on = t.checked; renderImport(); }
-  else if (t.dataset.pc) { S.imp.items[+t.dataset.pc].choice = t.value; renderImport(); }
+  else if (t.dataset.pc) { const it = S.imp.items[+t.dataset.pc], wasX = it.choice.startsWith('x:'), isX = t.value.startsWith('x:'); it.choice = t.value; if (isX) it.on = false; else if (wasX && !it.dup) it.on = true; renderImport(); }
   else if (t.id === 'impAcct') {
     if (t.value === '+') { const id = 'a' + Date.now().toString(36); const F0 = S.imp.f; S.cfg.accounts = [...accts(), F0.acctType ? { id, name: F0.bank, type: F0.acctType } : { id, name: F0.bank, type: 'card', closeDay: +F0.close.slice(8, 10), dueDay: +F0.due.slice(8, 10), limit: 0 }]; saveCfg(true); S.imp.acct = id; }
     else S.imp.acct = t.value;
