@@ -278,9 +278,12 @@ function openDet(key, back) {
     const an = S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : '';
     const byCat = (ts, cls) => { const g = {}; for (const t of ts) (g[t.cat || 'Outros'] = g[t.cat || 'Outros'] || []).push(t); return Object.entries(g).sort((a, b) => Math.abs(sumAmt(b[1])) - Math.abs(sumAmt(a[1]))).map(([c, x]) => detGroup(esc(c) + ` <small class="note">${x.length}</small>`, Math.abs(sumAmt(x)), x, 'date', cls)).join(''); };
     const one = (t, list, cls, tot, note = '') => { title = t + an; body = (list.length ? txTable(list, 'date') : '<div class="empty">Nada neste mês.</div>') + detRow('Total', tot, cls, true) + note; };
-    if (key.startsWith('d-')) {
-      const d = key.slice(2), ts = filterCal(l).filter(t => t.date === d);
-      const exp = C.r2(ts.reduce((x, t) => x + C.effect(t).exp, 0));
+    if (key === 'd-parc') {
+      const ts = filterCal(l).filter(t => oldInst(t) && C.effect(t).exp);
+      one(`Parcelas antigas em ${mn}`, ts, 'neg', C.r2(ts.reduce((x, t) => x + (C.effect(t).exp || 0), 0)), '<p class="note">Parcela 2 em diante de compras feitas em meses anteriores. A data mostrada é a do fechamento da fatura.</p>');
+    } else if (key.startsWith('d-')) {
+      const d = key.slice(2), ts = filterCal(l).filter(t => t.date === d && !oldInst(t));
+      const exp = C.r2(ts.reduce((x, t) => x + (C.effect(t).exp || 0), 0));
       title = `${dBr(d)} · ${['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][new Date(d + 'T12:00:00').getDay()]}${an}`;
       body = (ts.length ? txTable(ts, 'date') : '<div class="empty">Nenhum lançamento neste dia.</div>') + detRow('Gasto no dia', exp, 'neg', true)
         + (S.fc ? `<p class="note">Mostrando só ${esc(S.fc)}.</p>` : '');
@@ -493,10 +496,13 @@ function renderMes() {
   }
 }
 function filterCal(list) { return list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc)); }
+// parcela 2/x em diante não tem dia de compra no mês: o banco cobra no fechamento da fatura
+const oldInst = t => t.inst && t.inst.n > 1;
 const kfmt = v => { const a = Math.abs(v); return (v < 0 ? '−' : '') + (a >= 1000 ? (a / 1000).toFixed(a >= 10000 ? 0 : 1).replace('.', ',') + 'k' : Math.round(a)); };
 function calHtml(list, ym) {
   const day = {};
-  for (const t of filterCal(list)) { if (!t.date.startsWith(ym)) continue; const e = C.effect(t).exp; if (e) day[t.date] = (day[t.date] || 0) + e; }
+  let parc = 0;
+  for (const t of filterCal(list)) { if (!t.date.startsWith(ym)) continue; const e = C.effect(t).exp || 0; if (!e) continue; if (oldInst(t)) parc += e; else day[t.date] = (day[t.date] || 0) + e; }
   const [y, m] = ym.split('-').map(Number), n = new Date(y, m, 0).getDate(), first = new Date(y, m - 1, 1).getDay();
   const mx = Math.max(1, ...Object.values(day)), td = today();
   let cells = '';
@@ -507,8 +513,9 @@ function calHtml(list, ym) {
   }
   const tot = C.r2(Object.values(day).reduce((x, v) => x + v, 0));
   return `<section><h2>Calendário de gastos${S.fc ? ' · ' + esc(S.fc) : ''}${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
-    <p class="note" style="margin-top:-6px">Quanto você gastou em cada dia (pela data da compra, em reais). Toque no dia para ver os lançamentos. Total: ${fmt(tot)}.</p>
-    <div class="cal">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(w => `<i>${w}</i>`).join('')}${cells}</div></section>`;
+    <p class="note" style="margin-top:-6px">Quanto você gastou em cada dia (pela data da compra, em reais). Toque no dia para ver os lançamentos. Total: ${fmt(C.r2(tot + parc))}.</p>
+    <div class="cal">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(w => `<i>${w}</i>`).join('')}${cells}</div>
+    ${parc ? detLink('Parcelas de compras de meses anteriores', C.r2(parc), 'neg', 'd-parc') + '<p class="note">Não ficam em nenhum dia porque a compra foi feita antes; o banco só lança a parcela no fechamento da fatura.</p>' : ''}</section>`;
 }
 function filterTools() {
   return `<div class="tools"><input type="search" id="q" placeholder="Buscar" value="${esc(S.q)}" aria-label="Buscar">
