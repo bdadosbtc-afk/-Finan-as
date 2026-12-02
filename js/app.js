@@ -1,5 +1,5 @@
 import * as C from './calc.js';
-import { pdfLines, parseAny, guessChoice, mkey } from './pdf.js';
+import { pdfLines, parseAny, guessChoice, mkey, catFromText } from './pdf.js';
 
 const FIREBASE = {
   apiKey: 'AIzaSyB12tbMR-MrdJ8VJDxqHAYm6SxwJdoIQ8E',
@@ -21,9 +21,9 @@ const mName = ym => MES[+ym.slice(5, 7) - 1];
 const dBr = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) : '';
 const dBrY = d => d ? d.split('-').reverse().join('/') : '';
 const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const CATS_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Transporte', 'Saúde', 'Restaurantes', 'Lazer', 'Educação', 'Compras', 'Assinaturas', 'Juros, taxas e impostos', 'Outros'];
+const CATS_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Combustível', 'Carro/Moto', 'Transporte', 'Saúde', 'Restaurantes', 'Lazer', 'Educação', 'Compras', 'Assinaturas', 'Juros, taxas e impostos', 'Outros'];
 const CATS_IN = ['Salário', 'Benefício', 'Freelance', 'Investimentos', 'Reembolso', 'Outros'];
-const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'] };
+const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'], 'Veículo': ['Combustível', 'Carro/Moto'] };
 const catIn = (t, fc) => !fc || (CAT_GROUPS[fc] ? CAT_GROUPS[fc].includes(catOf(t)) : catOf(t) === fc);
 const TYPE_LABEL = { out: 'Despesa', in: 'Receita', roll: 'Rolagem', third: 'Gasto de outra pessoa', recv: 'Outra pessoa me pagou', pay: 'Adiantamento de fatura' };
 const DEFAULT_ACCTS = [
@@ -47,7 +47,7 @@ const cleanObj = o => JSON.parse(JSON.stringify(o));
 function normCfg(c) {
   return {
     accounts: Array.isArray(c && c.accounts) && c.accounts.length ? c.accounts : DEFAULT_ACCTS,
-    budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {}, loans: (c && c.loans) || [],
+    budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {}, loans: (c && c.loans) || [], migVeic: !!(c && c.migVeic),
   };
 }
 
@@ -161,7 +161,7 @@ function txTags(t) {
 }
 function catOf(t) {
   if (t.type === 'roll') return 'Rolagem de dívida';
-  if (t.type === 'third') return 'Terceiro';
+  if (t.type === 'third') return 'Gastos de terceiros';
   if (t.type === 'recv') return 'Recebimento';
   if (t.type === 'pay') return 'Adiantamento de fatura';
   return t.cat || '';
@@ -453,6 +453,7 @@ function renderMes() {
       <div class="grid"><section><h2>Gastos por categoria${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
       <p class="note" style="margin-top:-6px">Toque no nome da categoria para ver só os lançamentos dela. Limite mensal é opcional; passou, fica laranja.</p>
       ${Object.entries(CAT_GROUPS).map(([k, v]) => { const t = v.reduce((a, c) => a + (g[c] || 0), 0); return t ? `<div class="row grp"><button class="link" data-cat="${esc(k)}">${esc(k)} (${v.join(' + ')})</button><span class="vl"><b>${fmt(t)}</b></span></div>` : ''; }).join('')}
+      ${(() => { const th = list.filter(t => t.type === 'third' && (!S.fa || t.acct === S.fa)); const v = sumAmt(th); return v ? `<div class="row${S.fc === 'Gastos de terceiros' ? ' sel' : ''}"><button class="link" data-cat="Gastos de terceiros">Gastos de terceiros</button><span class="vl">${fmt(v)}</span><div class="bd"><span>No seu cartão, mas não entra nos seus gastos (${[...new Set(th.map(t => t.person).filter(Boolean))].map(esc).join(', ') || 'sem nome'})</span></div></div>` : ''; })()}
       ${names.length ? names.map(n => { const v = g[n] || 0, b = S.cfg.budgets[n] || 0, over = b && v > b, w = Math.max(0, b ? Math.min(100, v / b * 100) : v / mx * 100);
         return `<div class="row${over ? ' over' : ''}${S.fc === n ? ' sel' : ''}"><button class="link" data-cat="${esc(n)}">${esc(n)}</button><span class="vl">${b ? `${fmt(v)} de ${fmt(b)}` : fmt(v)}</span><div class="mt"><i style="width:${w.toFixed(1)}%"></i></div><div class="bd">Limite <input data-bud="${esc(n)}" inputmode="decimal" placeholder="sem limite" value="${b ? esc(b.toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" aria-label="Limite de ${esc(n)}"><span>${b ? (over ? 'passou ' + fmt(v - b) : 'restam ' + fmt(b - v)) : ''}</span></div></div>`; }).join('') : '<div class="empty">Seus gastos do mês aparecem aqui por categoria.</div>'}
       </section>
@@ -1094,13 +1095,32 @@ document.addEventListener('submit', e => {
 });
 
 /* ---------------- Início ---------------- */
+// Uma vez só: separa Combustível e Carro/Moto do que antes era "Transporte".
+let migDone = false;
+function migrateVeic() {
+  if (migDone || !S.cfg || S.cfg.migVeic || !S.txLive || !S.cfgLive || !S.txs.size) return;
+  migDone = true;
+  const puts = [];
+  for (const t of S.txs.values()) {
+    if (t.cat !== 'Transporte' || (t.type !== 'out' && t.type !== 'third')) continue;
+    const txt = (t.orig || '') + ' ' + (t.desc || '');
+    const c = /FINANC/i.test(txt) ? 'Carro/Moto' : catFromText(txt);
+    if (c === 'Combustível' || c === 'Carro/Moto') puts.push({ ...t, cat: c });
+  }
+  const rules = { ...(S.cfg.rules || {}) };
+  for (const k of Object.keys(rules)) if (rules[k] === 'c:Transporte') { const c = catFromText(k); if (c === 'Combustível' || c === 'Carro/Moto') rules[k] = 'c:' + c; }
+  S.cfg = { ...S.cfg, rules, migVeic: true };
+  store.putCfg(S.cfg);
+  if (puts.length) store.batch(puts);
+}
 function onTx(map, meta) {
-  S.txs = map;
+  S.txs = map; S.txLive = !meta.fromCache; setTimeout(migrateVeic, 0);
   if (store.kind === 'firebase') status(!navigator.onLine ? 'Sem internet · salvo no aparelho' : meta.pending ? 'Salvando…' : meta.fromCache ? 'Sincronizando…' : 'Sincronizado');
   else status('Modo local (só neste aparelho)');
   S.ready = !!S.cfg; render();
 }
 function onCfg(c, fromCache) {
+  if (!fromCache) { S.cfgLive = true; setTimeout(migrateVeic, 0); }
   if (c) { S.cfg = c; }
   else if (!fromCache) { S.cfg = normCfg(null); store.putCfg(S.cfg); }
   else if (!S.cfg) S.cfg = normCfg(null);

@@ -284,7 +284,7 @@ export function parseItauConta(lines) {
     else if (/RENDIMENTO/.test(L)) r.choice = 'i:Investimentos';
     else if (it.v > 0) r.choice = 'i:Outros';
     else if (/JUROS|IOF|IMPOSTO|TARIFA|ENCARGO/.test(L + ' ' + W)) r.choice = 'c:Juros, taxas e impostos';
-    else if (/FINANC/.test(L + ' ' + W)) { r.def = /VEIC/.test(W) ? 'Transporte' : 'Outros'; r.fixed = true; }
+    else if (/FINANC/.test(L + ' ' + W)) { r.def = /VEIC/.test(W) ? 'Carro/Moto' : 'Outros'; r.fixed = true; }
     else if (/SAQUE/.test(L)) r.desc = 'Saque';
     return r;
   });
@@ -429,7 +429,9 @@ export function parseAny(lines) {
 // Sugestão de categoria / tipo.
 const KW = [
   [/RECARGAPAY|BANCO ?INTER|PICPAY|\bPIX\b/i, 'Pix no cartão'],
-  [/COMBUST|POSTO|SHELL|IPIRANGA|PETROBRAS|ALLPARK|ESTACION|UBER|AUTOCENTER|AUTO ?PECAS|PNEU|DETRAN/i, 'Transporte'],
+  [/COMBUST|POSTO|SHELL|IPIRANGA|PETROBRAS|CASCOL|GASOLIN|ETANOL|AUTO ?POSTO/i, 'Combustível'],
+  [/AUTOCENTER|AUTO ?CENTER|AUTO ?PECAS|PNEU|OFICINA|MECANIC|DETRAN|IPVA|LICENCIAMENTO|LAVA ?JATO|LAV\.?ME|ESTETICA AUTO|MOTO ?PECAS|FINANC.{0,30}VEIC|VEIC.{0,30}FINANC/i, 'Carro/Moto'],
+  [/ALLPARK|ESTACION|UBER|99 ?APP|99POP|METRO|ONIBUS|PASSAGEM/i, 'Transporte'],
   [/SMARTFIT|SMART FIT|ACADEMIA|ODONTO|DROGA|FARMA|PANVEL|HOSPITAL|CLINIC|LABORAT|UNIMED/i, 'Saúde'],
   [/APPLE\.COM|NETFLIX|SPOTIFY|DISNEY|PRIME ?VIDEO|GOOGLE|YOUTUBE|HBO|DEEZER|ICLOUD/i, 'Assinaturas'],
   [/IFOOD|IFD\*|RESTAUR|LANCH|BURGER|PIZZ|PADARIA/i, 'Restaurantes'],
@@ -437,10 +439,13 @@ const KW = [
   [/VIVO|CLARO|ENEL|NEOENERGIA|CAESB|SABESP|CEMIG/i, 'Contas da casa'],
   [/SHOPEE|AMAZON|MAGALU|MERCADOLIVRE|ALIEXPRESS|SHEIN/i, 'Compras'],
 ];
-const ITAU = { supermercado: 'Mercado', restaurante: 'Restaurantes', 'vestuário': 'Compras', vestuario: 'Compras', health: 'Saúde', 'saúde': 'Saúde', saude: 'Saúde', eletronics: 'Compras', 'eletrônicos': 'Compras', viagem: 'Lazer', turismo: 'Lazer', 'educação': 'Educação', hobby: 'Lazer', 'veículos': 'Transporte', veiculos: 'Transporte' };
+const ITAU = { supermercado: 'Mercado', restaurante: 'Restaurantes', 'vestuário': 'Compras', vestuario: 'Compras', health: 'Saúde', 'saúde': 'Saúde', saude: 'Saúde', eletronics: 'Compras', 'eletrônicos': 'Compras', viagem: 'Lazer', turismo: 'Lazer', 'educação': 'Educação', hobby: 'Lazer', 'veículos': 'Carro/Moto', veiculos: 'Carro/Moto' };
 export const mkey = s => String(s).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 12);
 
 // Devolve a escolha inicial no formato do seletor: 'c:Categoria' | 'r:?' | 't:Pessoa' | 'i:Reembolso'
+// Categoria só pelo texto (usada para reclassificar lançamentos antigos).
+export function catFromText(s) { s = String(s || ''); const t = s + ' ' + s.replace(/\s/g, ''); for (const [re, c] of KW.slice(1)) if (re.test(t)) return c; return null; }
+
 export function guessChoice(it, rules) {
   if (it.choice) return it.choice;
   if (it.juros) return 'c:Juros, taxas e impostos';
