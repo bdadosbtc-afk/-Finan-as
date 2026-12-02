@@ -1,5 +1,5 @@
 // Leitura de faturas em PDF, feita inteiramente no navegador (pdf.js local em /vendor).
-import { parseVal, pad, r2 } from './calc.js';
+import { parseVal, pad, r2, addMonths, dayIn } from './calc.js';
 
 const BASE = new URL('../vendor/pdfjs/', import.meta.url).href;
 
@@ -22,7 +22,10 @@ function lib() {
 // Texto do PDF em linhas, respeitando faturas com duas colunas.
 export async function pdfLines(buf, password) {
   const L = await lib();
-  const doc = await L.getDocument({ data: buf.slice(0), password, isEvalSupported: false }).promise;
+  let data = new Uint8Array(buf.slice(0));
+  // alguns celulares salvam o arquivo com lixo antes do PDF: começa do "%PDF"
+  if (!(data[0] === 37 && data[1] === 80)) { for (let i = 0; i < data.length - 4; i++) if (data[i] === 37 && data[i + 1] === 80 && data[i + 2] === 68 && data[i + 3] === 70) { data = data.slice(i); break; } }
+  const doc = await L.getDocument({ data, password, isEvalSupported: false }).promise;
   const out = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const pg = await doc.getPage(i);
@@ -380,7 +383,43 @@ export function parseFinanc(lines) {
   };
 }
 
-export const PARSERS = [parseFinanc, parseNubankConta, parseNubank, parseItauConta, parseItau, parseAlelo];
+// Fatura do cartão Inter.
+const MES3 = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
+export function parseInter(lines) {
+  const txt = lines.join('\n');
+  if (!/Despesas da fatura/i.test(txt) || !/bancointer|inter\.co|Super App/i.test(txt)) return null;
+  const v = txt.match(/\d{4}\*{4}(\d{4})\s+(\d{2})\/(\d{2})\/(\d{4})/);
+  if (!v) return null;
+  const due = `${v[4]}-${v[3]}-${v[2]}`;
+  const nc = txt.match(/Data de corte:\s*(\d{2})\/(\d{2})\/(\d{4})/);
+  const close = nc ? dayIn(addMonths(`${nc[3]}-${nc[2]}`, -1), +nc[1]) : dayIn(due.slice(0, 7), Math.max(1, +due.slice(8) - 7));
+  const money = s => { const m = String(s).replace(/\s/g, '').match(/(\+|-)?R\$([\d.]+,\d{2})/); return m ? (m[1] === '+' ? -1 : 1) * parseVal(m[2]) : null; };
+  const items = [];
+  let on = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^Despesas da fatura/i.test(l)) { on = true; continue; }
+    if (/^Pr[oó]xima fatura/i.test(l)) on = false;
+    if (!on) continue;
+    const m = l.match(/^(\d{1,2}) de ([a-zç]{3})\.? (\d{4}) (.+) (\+ ?)?R\$ ?([\d.]+,\d{2})$/i);
+    if (!m || !MES3[m[2].toLowerCase()]) continue;
+    const parts = lines.raw && lines.raw[i];
+    let orig = parts && parts.length >= 3 ? parts[1].s : m[4].replace(/\s+-$/, '');
+    if (/^PAGAMENTO DE FATURA/i.test(orig)) continue;
+    const pdate = `${m[3]}-${pad(MES3[m[2].toLowerCase()])}-${pad(+m[1])}`;
+    let inst = null;
+    const p = orig.match(/\s*\(Parcela (\d+) de (\d+)\)/i);
+    if (p) { inst = [+p[1], +p[2]]; orig = orig.slice(0, p.index).trim(); }
+    const val = (m[5] ? -1 : 1) * parseVal(m[6]);
+    items.push({ pdate, date: inst && inst[0] > 1 ? close : pdate, orig, desc: (val < 0 ? 'Estorno: ' : '') + clean(orig), amount: val, inst, info: '', md: 'buy' });
+  }
+  const tot = txt.match(/Despesas do m[eê]s\s*(R\$\s*[\d.]+,\s*\d{2})/i), ant = txt.match(/Valor antecipado\s*(R\$\s*[\d.]+,\s*\d{2})/i), pay = txt.match(/Fatura atual\s*(R\$\s*[\d.]+,\s*\d{2})/i);
+  const pre = ant ? money(ant[1]) : 0;
+  const card = (txt.match(/CART[AÃ]O \d{4}\*{4}(\d{4})/) || [])[1] || v[1];
+  return { bank: 'Inter', card, close, due, total: tot ? money(tot[1]) : null, toPay: pay ? money(pay[1]) : null, prepaid: pre > 0 ? { amount: pre, date: close } : null, items };
+}
+
+export const PARSERS = [parseInter, parseFinanc, parseNubankConta, parseNubank, parseItauConta, parseItau, parseAlelo];
 
 export function parseAny(lines) {
   for (const P of PARSERS) { const r = P(lines); if (r && (r.items.length || r.loan)) return r; }
