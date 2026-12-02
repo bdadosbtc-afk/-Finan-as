@@ -28,7 +28,7 @@ export async function pdfLines(buf, password) {
     const pg = await doc.getPage(i);
     const W = pg.getViewport({ scale: 1 }).width;
     const tc = await pg.getTextContent();
-    const dx = tc.items.filter(it => /^DATA$/i.test(it.str.trim())).map(it => it.transform[4]);
+    const dx = tc.items.filter(it => /^DATA$/i.test(it.str.replace(/\s/g, ''))).map(it => it.transform[4]);
     const B = dx.length && Math.max(...dx) - Math.min(...dx) > W / 4 ? Math.max(...dx) - 5 : Infinity;
     const cols = [[], []];
     for (const it of tc.items) {
@@ -73,20 +73,31 @@ export async function pdfLines(buf, password) {
 const clean = s => s.replace(/\*/g, ' ').replace(/\s+/g, ' ').trim();
 const yearFor = (mm, cY, cM) => (mm > cM ? cY - 1 : cY);
 
+// Faturas antigas do Itaú trazem espaços no meio das palavras e números ("594 ,00", "08/ 07").
+const ns = s => s.replace(/[ \t]/g, '');
+function itauLine(l, parts) {
+  if (parts && parts.length >= 3) {
+    const d = ns(parts[0].s), k = parts.findIndex((p, i) => i >= 2 && /^-?[\d.]+,\d{2}$/.test(ns(p.s)));
+    if (/^\d{2}\/\d{2}$/.test(d) && k > 0) l = d + ' ' + parts.slice(1, k).map(p => p.s).join(' ') + ' ' + ns(parts[k].s);
+  }
+  return l.replace(/\s(\d)\s?(\d)\s?\/\s?(\d)\s?(\d)(\s+-?[\d.]+,\d{2})$/, ' $1$2/$3$4$5');
+}
+
 export function parseItau(lines) {
-  const txt = lines.join('\n');
+  const txt = lines.join('\n'), tns = ns(txt);
   const m = txt.match(/Emiss[aã]o:\s*(\d{2})\/(\d{2})\/(\d{4})/) || txt.match(/Postagem:\s*(\d{2})\/(\d{2})\/(\d{4})/);
   const v = txt.match(/Vencimento:\s*(\d{2})\/(\d{2})\/(\d{4})/);
   if (!m || !v) return null;
   const cY = +m[3], cM = +m[2], close = `${m[3]}-${m[2]}-${m[1]}`, due = `${v[3]}-${v[2]}-${v[1]}`;
-  const tm = txt.match(/Total dos lan[cç]amentos atuais\s*([\d.]+,\d{2})/i);
-  const card = (txt.match(/Cart[aã]o\s+\d{4}\.X{4}\.X{4}\.(\d{4})/) || [])[1] || '';
+  const tm = tns.match(/Totaldoslan[cç]amentosatuais([\d.]+,\d{2})/i);
+  const card = (tns.match(/Cart[aã]o\d{4}\.X{4}\.X{4}\.(\d{4})/) || [])[1] || '';
   let md = null, last = null;
   const items = [];
-  for (const l of lines) {
-    if (/^Lan[cç]amentos: compras e saques/i.test(l)) { md = 'buy'; last = null; continue; }
-    if (/^Lan[cç]amentos: produtos e servi[cç]os/i.test(l)) { md = 'svc'; last = null; continue; }
-    if (/^(Pagamentos efetuados|Compras parceladas|Lan[cç]amentos no cart|Lan[cç]amentos produtos|Total d|Limites de cr|Encargos|Pr[oó]xima fatura)/i.test(l)) { md = null; last = null; continue; }
+  for (let li = 0; li < lines.length; li++) {
+    const l = itauLine(lines[li], lines.raw && lines.raw[li]), h = ns(l);
+    if (/^Lan[cç]amentos:comprasesaques/i.test(h)) { md = 'buy'; last = null; continue; }
+    if (/^Lan[cç]amentos:produtoseservi[cç]os/i.test(h)) { md = 'svc'; last = null; continue; }
+    if (/^(Pagamentosefetuados|Comprasparceladas|Lan[cç]amentosnocart|Lan[cç]amentosprodutos|Totald|Limitesdecr|Encargos|Pr[oó]ximafatura)/i.test(h)) { md = null; last = null; continue; }
     if (!md) continue;
     const r = l.match(/^(\d{2})\/(\d{2})\s+(.+?)\s+(-?[\d.]+,\d{2})$/);
     if (r) {
@@ -112,14 +123,14 @@ export function parseItau(lines) {
     }
   }
   // Pagou mais que a fatura anterior: a diferença é adiantamento desta fatura.
-  const ant = txt.match(/Total da fatura anterior\s*([\d.]+,\d{2})/i), pg = txt.match(/Total dos pagamentos\s*-?([\d.]+,\d{2})/i);
+  const ant = tns.match(/Totaldafaturaanterior([\d.]+,\d{2})/i), pg = tns.match(/Totaldospagamentos-?([\d.]+,\d{2})/i);
   let prepaid = null;
   if (ant && pg) {
     const v = r2(parseVal(pg[1]) - parseVal(ant[1]));
-    const ds = [...txt.matchAll(/(\d{2})\/(\d{2}) Pagamento/g)].pop();
+    const ds = [...tns.matchAll(/(\d{2})\/(\d{2})Pagamento/gi)].pop();
     if (v > 0.01) prepaid = { amount: v, date: ds ? yearFor(+ds[2], cY, cM) + '-' + ds[2] + '-' + ds[1] : close };
   }
-  const pay = txt.match(/Total desta fatura\s*([\d.]+,\d{2})/i);
+  const pay = tns.match(/Totaldestafatura([\d.]+,\d{2})/i);
   return { bank: 'Itaú', card, close, due, total: tm ? parseVal(tm[1]) : null, toPay: pay ? parseVal(pay[1]) : null, prepaid, items };
 }
 
@@ -394,11 +405,12 @@ export const mkey = s => String(s).toUpperCase().replace(/[^A-Z]/g, '').slice(0,
 export function guessChoice(it, rules) {
   if (it.choice) return it.choice;
   if (it.juros) return 'c:Juros, taxas e impostos';
-  const w = (it.info.split(' ')[0] || '').toLowerCase();
+  let w = (it.info.split(' ')[0] || '').toLowerCase();
+  if (!ITAU[w]) { const i = ns(it.info).toLowerCase(); w = Object.keys(ITAU).filter(k => i.startsWith(k)).sort((a, b) => b.length - a.length)[0] || w; }
   const learned = rules && rules[mkey(it.orig)];
   if (learned) return learned;
-  if (!it.bank && (w === 'money' || KW[0][0].test(it.orig))) return 'r:?';
-  const base = it.estOf || it.orig;
+  if (!it.bank && (w === 'money' || KW[0][0].test(it.orig) || KW[0][0].test(ns(it.orig)))) return 'r:?';
+  const base = (it.estOf || it.orig) + ' ' + ns(it.estOf || it.orig);
   for (const [re, c] of KW.slice(1)) if (re.test(base)) return 'c:' + c;
   if (ITAU[w]) return 'c:' + ITAU[w];
   return 'c:' + (it.def || (it.md === 'svc' ? 'Contas da casa' : 'Outros'));

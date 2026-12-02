@@ -706,7 +706,12 @@ function buildImportItems() {
   S.imp.items = f.items.map(it => {
     const base = acctId + '|' + it.orig + '|' + it.amount.toFixed(2);
     let id, g = null;
-    if (it.inst) { g = C.hash(acctId + '|' + it.orig + '|' + it.inst[1] + '|' + it.amount.toFixed(2)); id = 'i_' + g + '_' + it.inst[0]; }
+    if (it.inst) {
+      // mesma compra parcelada já vista em outra fatura (o Itaú às vezes escreve o nome com espaços diferentes)
+      const on = it.orig.replace(/\s/g, '');
+      const same = txArr.find(t => t.acct === acctId && t.inst && t.inst.g && t.inst.t === it.inst[1] && Math.abs(t.amount - it.amount) <= Math.max(0.02, it.amount * 0.01) && (t.orig || '').replace(/\s/g, '') === on && t.src === 'fatura');
+      g = same ? same.inst.g : C.hash(acctId + '|' + it.orig + '|' + it.inst[1] + '|' + it.amount.toFixed(2)); id = 'i_' + g + '_' + it.inst[0];
+    }
     else { const k = base + '|' + it.pdate; seen[k] = (seen[k] || 0) + 1; id = 'f_' + C.hash(k + '|' + seen[k]); }
     const existing = S.txs.get(id);
     let choice = existing && !existing.planned ? choiceOf(existing) : existing && existing.planned ? choiceOf(existing) : guessChoice(it, S.cfg.rules);
@@ -827,10 +832,12 @@ function doImport() {
     if (it.replace) dels.push(it.replace);
     // parcelas futuras previstas
     if (it.inst && !it.cancelled) {
+      // fatura mais antiga que uma já importada: só completa o que falta, não mexe nas previstas da mais nova
+      const newer = txArr.some(x => x.inst && x.inst.g === it.g && !x.planned && x.inst.n > it.inst[0]);
       for (let k = it.inst[0] + 1; k <= it.inst[1]; k++) {
         const id = 'i_' + it.g + '_' + k;
         const ex = S.txs.get(id);
-        if (ex && !ex.planned) continue;
+        if (ex && (!ex.planned || newer)) continue;
         const off = k - it.inst[0];
         puts.push({ ...t, id, date: C.dayIn(C.addMonths(f.close.slice(0, 7), off), +f.close.slice(8, 10)), payDate: C.dayIn(C.addMonths(f.due.slice(0, 7), off), +f.due.slice(8, 10)), inst: { n: k, t: it.inst[1], g: it.g }, planned: true, ts: Date.now() });
       }
