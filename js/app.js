@@ -25,7 +25,7 @@ const CATS_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Transporte', 'Saúde'
 const CATS_IN = ['Salário', 'Benefício', 'Freelance', 'Investimentos', 'Reembolso', 'Outros'];
 const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'] };
 const catIn = (t, fc) => !fc || (CAT_GROUPS[fc] ? CAT_GROUPS[fc].includes(catOf(t)) : catOf(t) === fc);
-const TYPE_LABEL = { out: 'Despesa', in: 'Receita', roll: 'Rolagem', third: 'De terceiro', recv: 'Recebimento', pay: 'Adiantamento de fatura' };
+const TYPE_LABEL = { out: 'Despesa', in: 'Receita', roll: 'Rolagem', third: 'Gasto de outra pessoa', recv: 'Outra pessoa me pagou', pay: 'Adiantamento de fatura' };
 const DEFAULT_ACCTS = [
   { id: 'itau', name: 'Itaú', type: 'card', closeDay: 30, dueDay: 7, limit: 13670, rateRot: 16.52, rateParc: null },
   { id: 'nubank', name: 'Nubank', type: 'card', closeDay: 30, dueDay: 7, limit: 2300, rateRot: 16.1, rateParc: 12.46 },

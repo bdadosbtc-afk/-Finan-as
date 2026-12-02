@@ -67,7 +67,13 @@ input,select,textarea{min-height:44px;border:1px solid var(--line);border-radius
 .tools select,.tools input{width:auto}
 label{display:grid;gap:4px;font-size:13px;color:var(--mute)}
 .chk{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--ink)}.chk input{width:22px;min-height:22px}
-.go{background:var(--ink);color:var(--bg);font-weight:600}
+.go{background:var(--acc);color:#000;font-weight:600}
+.seg.types{display:grid;grid-auto-flow:row;grid-template-columns:repeat(6,1fr);gap:6px;padding:6px;width:100%}
+.seg.types button{grid-column:span 2;min-height:46px;padding:4px 6px;line-height:1.2;font-size:15px}
+.seg.types button:nth-child(n+4){grid-column:span 3}
+.seg button[aria-pressed=true]{background:var(--acc);color:#000}
+input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;width:100%;max-width:100%;box-sizing:border-box;text-align:left}
+.two>label{min-width:0}
 .link{background:none;padding:0 6px;color:var(--mute);text-decoration:underline}
 .card{background:var(--card);border-radius:16px;padding:clamp(14px,2.4vw,22px)}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
@@ -156,9 +162,9 @@ pre,.scroll{overflow-x:auto}
 <dialog id="det" aria-labelledby="detT"><div class="detw"><div class="deth"><h2 id="detT"></h2><button type="button" id="detX">Fechar</button></div><div id="detB"></div></div></dialog>
 <dialog id="dlg"><form id="form" method="dialog" autocomplete="off">
   <h2 id="fTitle">Novo lançamento</h2>
-  <div class="seg" id="fType" role="group" aria-label="Tipo" style="display:grid;grid-template-columns:repeat(3,1fr)">
+  <div class="seg types" id="fType" role="group" aria-label="Tipo">
     <button type="button" data-t="out">Despesa</button><button type="button" data-t="in">Receita</button><button type="button" data-t="roll">Rolagem</button>
-    <button type="button" data-t="third">De terceiro</button><button type="button" data-t="recv" style="grid-column:span 2">Recebi de terceiro</button>
+    <button type="button" data-t="third">Gasto de outra pessoa</button><button type="button" data-t="recv">Outra pessoa me pagou</button>
   </div>
   <p class="note" id="fHelp"></p>
   <div class="two">
