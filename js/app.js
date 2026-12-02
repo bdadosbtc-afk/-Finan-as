@@ -21,9 +21,9 @@ const mName = ym => MES[+ym.slice(5, 7) - 1];
 const dBr = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) : '';
 const dBrY = d => d ? d.split('-').reverse().join('/') : '';
 const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const CATS_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Combustível', 'Carro/Moto', 'Transporte', 'Saúde', 'Restaurantes', 'Lazer', 'Educação', 'Compras', 'Assinaturas', 'Juros, taxas e impostos', 'Outros'];
+const CATS_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Combustível', 'Manutenção', 'Financiamento do veículo', 'Documentos e seguro', 'Transporte', 'Saúde', 'Restaurantes', 'Lazer', 'Educação', 'Compras', 'Assinaturas', 'Juros, taxas e impostos', 'Outros'];
 const CATS_IN = ['Salário', 'Benefício', 'Freelance', 'Investimentos', 'Reembolso', 'Outros'];
-const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'], 'Veículo': ['Combustível', 'Carro/Moto'] };
+const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'], 'Veículo': ['Combustível', 'Manutenção', 'Financiamento do veículo', 'Documentos e seguro'] };
 const catIn = (t, fc) => !fc || (CAT_GROUPS[fc] ? CAT_GROUPS[fc].includes(catOf(t)) : catOf(t) === fc);
 const TYPE_LABEL = { out: 'Despesa', in: 'Receita', roll: 'Rolagem', third: 'Gasto de outra pessoa', recv: 'Outra pessoa me pagou', pay: 'Adiantamento de fatura' };
 const DEFAULT_ACCTS = [
@@ -47,7 +47,7 @@ const cleanObj = o => JSON.parse(JSON.stringify(o));
 function normCfg(c) {
   return {
     accounts: Array.isArray(c && c.accounts) && c.accounts.length ? c.accounts : DEFAULT_ACCTS,
-    budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {}, loans: (c && c.loans) || [], migVeic: !!(c && c.migVeic),
+    budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {}, loans: (c && c.loans) || [], migVeic: !!(c && c.migVeic), migVeic2: !!(c && c.migVeic2),
   };
 }
 
@@ -1100,21 +1100,25 @@ document.addEventListener('submit', e => {
 });
 
 /* ---------------- Início ---------------- */
-// Uma vez só: separa Combustível e Carro/Moto do que antes era "Transporte".
+// Uma vez só: separa as categorias do veículo do que antes era "Transporte" ou "Carro/Moto".
+const VEH = CAT_GROUPS['Veículo'];
 let migDone = false;
+function vehCat(txt, fallback) { if (/FINANC/i.test(txt)) return 'Financiamento do veículo'; const c = catFromText(txt); return VEH.includes(c) ? c : fallback; }
 function migrateVeic() {
-  if (migDone || !S.cfg || S.cfg.migVeic || !S.txLive || !S.cfgLive || !S.txs.size) return;
+  if (migDone || !S.cfg || S.cfg.migVeic2 || !S.txLive || !S.cfgLive || !S.txs.size) return;
   migDone = true;
   const puts = [];
   for (const t of S.txs.values()) {
-    if (t.cat !== 'Transporte' || (t.type !== 'out' && t.type !== 'third')) continue;
+    if (t.type !== 'out' && t.type !== 'third') continue;
     const txt = (t.orig || '') + ' ' + (t.desc || '');
-    const c = /FINANC/i.test(txt) ? 'Carro/Moto' : catFromText(txt);
-    if (c === 'Combustível' || c === 'Carro/Moto') puts.push({ ...t, cat: c });
+    const c = t.cat === 'Carro/Moto' ? vehCat(txt, 'Manutenção') : t.cat === 'Transporte' && !S.cfg.migVeic ? vehCat(txt, null) : null;
+    if (c && c !== t.cat) puts.push({ ...t, cat: c });
   }
   const rules = { ...(S.cfg.rules || {}) };
-  for (const k of Object.keys(rules)) if (rules[k] === 'c:Transporte') { const c = catFromText(k); if (c === 'Combustível' || c === 'Carro/Moto') rules[k] = 'c:' + c; }
-  S.cfg = { ...S.cfg, rules, migVeic: true };
+  for (const k of Object.keys(rules)) { if (rules[k] === 'c:Carro/Moto') rules[k] = 'c:' + vehCat(k, 'Manutenção'); else if (rules[k] === 'c:Transporte') { const c = vehCat(k, null); if (c) rules[k] = 'c:' + c; } }
+  const budgets = { ...(S.cfg.budgets || {}) };
+  if (budgets['Carro/Moto']) { budgets['Manutenção'] = (budgets['Manutenção'] || 0) + budgets['Carro/Moto']; delete budgets['Carro/Moto']; }
+  S.cfg = { ...S.cfg, rules, budgets, migVeic: true, migVeic2: true };
   store.putCfg(S.cfg);
   if (puts.length) store.batch(puts);
 }
