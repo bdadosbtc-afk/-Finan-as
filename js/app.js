@@ -249,6 +249,14 @@ function alertsHtml(only) {
 }
 
 /* ---------------- Detalhe dos quadros ---------------- */
+// Lançamentos do mês + fixos previstos (mês atual em diante) que ainda não foram lançados.
+function txFor(ym) {
+  const cur = today().slice(0, 7);
+  if (ym < cur) return txArr;
+  const proj = [];
+  for (let m = cur; m <= ym; m = C.addMonths(m, 1)) proj.push(...C.projectFixed(txArr, accts(), m));
+  return proj.length ? txArr.concat(proj) : txArr;
+}
 const sumAmt = l => C.r2(l.reduce((x, t) => x + (+t.amount || 0), 0));
 function detRow(label, v, cls = '', strong) { return `<div class="row"><span>${strong ? '<b>' + label + '</b>' : label}</span><span class="vl ${cls}">${strong ? '<b>' + fmt(v) + '</b>' : fmt(v)}</span></div>`; }
 function detGroup(title, v, list, dateKey, cls = '') {
@@ -263,7 +271,7 @@ function openDet(key) {
   const ym = curYm(), mn = mName(ym);
   let title = '', body = '';
   if (key.startsWith('c-')) {
-    const s = C.compMonth(txArr, ym), l = s.list;
+    const s = C.compMonth(txFor(ym), ym), l = s.list;
     if (key === 'c-inc') {
       const ins = l.filter(t => t.type === 'in');
       title = `Entradas de ${mn}`;
@@ -287,7 +295,7 @@ function openDet(key) {
       body += '<p class="note">Esses valores passam pelo cartão mas não são gasto seu: a rolagem só troca uma dívida por outra (a taxa conta como gasto) e o de terceiro alguém vai te pagar.</p>';
     }
   } else {
-    const c = C.cashMonth(txArr, accts(), ym), l = c.list;
+    const c = C.cashMonth(txFor(ym), accts(), ym), l = c.list;
     const fatHtml = () => c.faturas.map(f => {
       const { items, ded } = faturaParts(f, l);
       return `<details class="dg"><summary><span>${esc(f.name)} · vence ${dBr(f.due)}</span><span class="vl neg">${fmt(f.cash)}</span></summary>
@@ -372,7 +380,7 @@ function txTable(list, dateKey = 'date') {
 function renderMes() {
   const ym = curYm(), mn = mName(ym);
   if (S.mode === 'comp') {
-    const s = C.compMonth(txArr, ym), list = s.list;
+    const s = C.compMonth(txFor(ym), ym), list = s.list;
     const p = C.compMonth(txArr, C.addMonths(ym, -1));
     const g = {};
     for (const t of list) { if (S.fa && t.acct !== S.fa) continue; const e = C.effect(t); if (t.type === 'out') g[t.cat || 'Outros'] = (g[t.cat || 'Outros'] || 0) + e.exp; else if (t.type === 'roll' && e.fee) g['Juros, taxas e impostos'] = (g['Juros, taxas e impostos'] || 0) + e.fee; }
@@ -417,7 +425,7 @@ function renderMes() {
       <div id="list">${listHtml(list, 'date')}</div></section>`;
     chart(() => daily($('#chart'), list, ym));
   } else {
-    const c = C.cashMonth(txArr, accts(), ym);
+    const c = C.cashMonth(txFor(ym), accts(), ym);
     $('#hero').innerHTML = `<h1>${c.out || c.inTotal ? (c.net >= 0 ? `Sobram ${fmt(c.net)} na conta em ${mn}` : `Faltam ${fmt(-c.net)} na conta em ${mn}`) : `Nada entra nem sai em ${mn} ainda`}</h1>
       <p class="sub">Visão por pagamento: cada compra no cartão aparece no mês em que a fatura vence.</p>
       <div class="figs">
@@ -452,8 +460,8 @@ function renderAno() {
   const y = curYm().slice(0, 4), rows = [];
   for (let m = 1; m <= 12; m++) {
     const ym = y + '-' + C.pad(m);
-    if (S.mode === 'comp') { const cm = C.compMonth(txArr, ym); const fl = cm.list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc)); const s = S.fc || S.fa ? C.summarize(fl) : cm; const est = C.r2(-fl.filter(t => t.type === 'out' && t.amount < 0).reduce((x, t) => x + t.amount, 0)); rows.push({ ym, label: MES3[m - 1], a: s.inc, b: s.exp, n: s.net, roll: s.roll, third: s.third, est }); }
-    else { const c = C.cashMonth(txArr, accts(), ym); rows.push({ ym, label: MES3[m - 1], a: c.inTotal, b: c.out, n: c.net }); }
+    if (S.mode === 'comp') { const cm = C.compMonth(txFor(ym), ym); const fl = cm.list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc)); const s = S.fc || S.fa ? C.summarize(fl) : cm; const est = C.r2(-fl.filter(t => t.type === 'out' && t.amount < 0).reduce((x, t) => x + t.amount, 0)); rows.push({ ym, label: MES3[m - 1], a: s.inc, b: s.exp, n: s.net, roll: s.roll, third: s.third, est }); }
+    else { const c = C.cashMonth(txFor(ym), accts(), ym); rows.push({ ym, label: MES3[m - 1], a: c.inTotal, b: c.out, n: c.net }); }
   }
   const tot = rows.reduce((s, r) => ({ a: s.a + r.a, b: s.b + r.b, n: s.n + r.n }), { a: 0, b: 0, n: 0 });
   const act = rows.filter(r => r.a || r.b);
@@ -878,6 +886,13 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct]');
   if (!el) return;
   if (el.dataset.cat) { S.fc = S.fc === el.dataset.cat ? '' : el.dataset.cat; render(); const l = $('#list'); if (l && S.fc) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+  if (el.dataset.id && el.dataset.id.startsWith('proj_')) {
+    const t = txFor(curYm()).find(x => x.id === el.dataset.id); if (!t) return;
+    if (confirm(`Lançar agora "${t.desc || t.cat}" de ${fmt(t.amount)} em ${dBr(t.date)}? (Use quando já tiver acontecido.)`)) {
+      const n = { ...t, id: newId(), ts: Date.now() }; delete n.projected; delete n.src; put(n); toast('Fixo lançado');
+    }
+    return;
+  }
   if (el.dataset.id) {
     const t = S.txs.get(el.dataset.id); if (!t) return;
     if ($('#det').open) $('#det').close();
@@ -910,7 +925,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.tx,[data-fig]')) e.target.click(); if (e.key === 'Enter' && e.target.id === 'pw') openPdf(e.target.value); });
 document.addEventListener('input', e => {
-  if (e.target.id === 'q') { S.q = e.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(S.mode === 'comp' ? C.compMonth(txArr, curYm()).list : C.cashMonth(txArr, accts(), curYm()).list, S.mode === 'cash' ? 'payDate' : 'date'); }
+  if (e.target.id === 'q') { S.q = e.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(S.mode === 'comp' ? C.compMonth(txFor(curYm()), curYm()).list : C.cashMonth(txFor(curYm()), accts(), curYm()).list, S.mode === 'cash' ? 'payDate' : 'date'); }
   if (e.target.dataset.pp) S.imp.items[+e.target.dataset.pp].person = e.target.value;
 });
 document.addEventListener('change', e => {

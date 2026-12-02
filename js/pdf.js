@@ -266,7 +266,7 @@ export function parseItauConta(lines) {
     const cap = s => s.charAt(0) + s.slice(1).toLowerCase();
     r.desc = clean(it.lanc ? cap(it.lanc) + (it.who && !/NOME_CLIENTE/.test(it.who) ? ': ' + it.who : '') : it.who);
     if (/PAGAMENTO DE FATURA/.test(L) || (/BOLETO/.test(L) && /ITAU|NUBANK|NU PAGAMENTOS|BANCO INTER|MERCADO ?PAGO/.test(W))) r.choice = 'x:Pagamento de cartão';
-    else if (own(it) && /PIX|TED|TRANSF|DOC/.test(L)) r.choice = it.v > 0 && /TED/.test(L) && ownIn[it.v.toFixed(2)].size > 1 ? 'i:Salário' : 'x:Entre minhas contas';
+    else if (own(it) && /PIX|TED|TRANSF|DOC/.test(L)) { const sal = it.v > 0 && /TED/.test(L) && ownIn[it.v.toFixed(2)].size > 1; r.choice = sal ? 'i:Salário' : 'x:Entre minhas contas'; if (sal) r.fixed = true; }
     else if (/RENDIMENTO/.test(L)) r.choice = 'i:Investimentos';
     else if (it.v > 0) r.choice = 'i:Outros';
     else if (/JUROS|IOF|IMPOSTO|TARIFA|ENCARGO/.test(L + ' ' + W)) r.choice = 'c:Juros, taxas e impostos';
