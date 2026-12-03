@@ -21,9 +21,9 @@ const mName = ym => MES[+ym.slice(5, 7) - 1];
 const dBr = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) : '';
 const dBrY = d => d ? d.split('-').reverse().join('/') : '';
 const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const CATS_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Combustível', 'Manutenção', 'Financiamento do veículo', 'Documentos e seguro', 'Transporte', 'Saúde', 'Restaurantes', 'Lazer', 'Educação', 'Compras', 'Assinaturas', 'Juros, taxas e impostos', 'Outros'];
+const CATS_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Combustível', 'Manutenção do veículo', 'Transporte', 'Saúde', 'Restaurantes', 'Lazer', 'Educação', 'Compras', 'Assinaturas', 'Juros, taxas e impostos', 'Outros'];
 const CATS_IN = ['Salário', 'Benefício', 'Freelance', 'Investimentos', 'Reembolso', 'Outros'];
-const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'], 'Veículo': ['Combustível', 'Manutenção', 'Financiamento do veículo', 'Documentos e seguro'] };
+const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'], 'Veículo': ['Combustível', 'Manutenção do veículo'] };
 const catIn = (t, fc) => !fc || (CAT_GROUPS[fc] ? CAT_GROUPS[fc].includes(catOf(t)) : catOf(t) === fc);
 const TYPE_LABEL = { out: 'Despesa', in: 'Receita', roll: 'Rolagem', third: 'Gasto de outra pessoa', recv: 'Outra pessoa me pagou', pay: 'Adiantamento de fatura' };
 const DEFAULT_ACCTS = [
@@ -47,7 +47,7 @@ const cleanObj = o => JSON.parse(JSON.stringify(o));
 function normCfg(c) {
   return {
     accounts: Array.isArray(c && c.accounts) && c.accounts.length ? c.accounts : DEFAULT_ACCTS,
-    budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {}, loans: (c && c.loans) || [], migVeic: !!(c && c.migVeic), migVeic2: !!(c && c.migVeic2),
+    budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {}, loans: (c && c.loans) || [], migVeic: !!(c && c.migVeic), migVeic3: !!(c && c.migVeic3),
   };
 }
 
@@ -1105,25 +1105,32 @@ document.addEventListener('submit', e => {
 });
 
 /* ---------------- Início ---------------- */
-// Uma vez só: separa as categorias do veículo do que antes era "Transporte" ou "Carro/Moto".
+// Uma vez só: ajusta categorias antigas do veículo (Transporte, Carro/Moto, Manutenção, Financiamento…).
 const VEH = CAT_GROUPS['Veículo'];
 let migDone = false;
-function vehCat(txt, fallback) { if (/FINANC/i.test(txt)) return 'Financiamento do veículo'; const c = catFromText(txt); return VEH.includes(c) ? c : fallback; }
+function vehCat(txt, fallback) { const c = catFromText(txt); return VEH.includes(c) ? c : fallback; }
+const OLD_VEH = { 'Carro/Moto': 'm', 'Manutenção': 'Manutenção do veículo', 'Financiamento do veículo': 'Transporte', 'Documentos e seguro': 'Transporte' };
+function newVehCat(cat, txt, old1) {
+  if (cat === 'Carro/Moto') return /FINANC|DETRAN|IPVA|LICENCIAMENTO|SEGURO/i.test(txt) ? 'Transporte' : vehCat(txt, 'Manutenção do veículo');
+  if (OLD_VEH[cat]) return OLD_VEH[cat];
+  if (cat === 'Transporte' && old1) return vehCat(txt, null);
+  return null;
+}
 function migrateVeic() {
-  if (migDone || !S.cfg || S.cfg.migVeic2 || !S.txLive || !S.cfgLive || !S.txs.size) return;
+  if (migDone || !S.cfg || S.cfg.migVeic3 || !S.txLive || !S.cfgLive || !S.txs.size) return;
   migDone = true;
-  const puts = [];
+  const old1 = !S.cfg.migVeic, puts = [];
   for (const t of S.txs.values()) {
     if (t.type !== 'out' && t.type !== 'third') continue;
-    const txt = (t.orig || '') + ' ' + (t.desc || '');
-    const c = t.cat === 'Carro/Moto' ? vehCat(txt, 'Manutenção') : t.cat === 'Transporte' && !S.cfg.migVeic ? vehCat(txt, null) : null;
+    const c = newVehCat(t.cat, (t.orig || '') + ' ' + (t.desc || ''), old1);
     if (c && c !== t.cat) puts.push({ ...t, cat: c });
   }
   const rules = { ...(S.cfg.rules || {}) };
-  for (const k of Object.keys(rules)) { if (rules[k] === 'c:Carro/Moto') rules[k] = 'c:' + vehCat(k, 'Manutenção'); else if (rules[k] === 'c:Transporte') { const c = vehCat(k, null); if (c) rules[k] = 'c:' + c; } }
+  for (const k of Object.keys(rules)) { const c = rules[k].startsWith('c:') && newVehCat(rules[k].slice(2), k, old1); if (c) rules[k] = 'c:' + c; }
   const budgets = { ...(S.cfg.budgets || {}) };
-  if (budgets['Carro/Moto']) { budgets['Veículo'] = (budgets['Veículo'] || 0) + budgets['Carro/Moto']; delete budgets['Carro/Moto']; }
-  S.cfg = { ...S.cfg, rules, budgets, migVeic: true, migVeic2: true };
+  for (const k of ['Carro/Moto', 'Manutenção']) if (budgets[k]) { budgets['Veículo'] = (budgets['Veículo'] || 0) + budgets[k]; delete budgets[k]; }
+  for (const k of ['Financiamento do veículo', 'Documentos e seguro']) delete budgets[k];
+  S.cfg = { ...S.cfg, rules, budgets, migVeic: true, migVeic3: true };
   store.putCfg(S.cfg);
   if (puts.length) store.batch(puts);
 }
