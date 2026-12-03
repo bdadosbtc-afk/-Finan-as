@@ -23,7 +23,8 @@ const dBrY = d => d ? d.split('-').reverse().join('/') : '';
 const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const CATS_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Combustível', 'Manutenção do veículo', 'Transporte', 'Saúde', 'Restaurantes', 'Lazer', 'Educação', 'Compras', 'Assinaturas', 'Juros, taxas e impostos', 'Outros'];
 const CATS_IN = ['Salário', 'Benefício', 'Freelance', 'Investimentos', 'Reembolso', 'Outros'];
-const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'], 'Veículo': ['Combustível', 'Manutenção do veículo'] };
+const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'] };
+const VEH = ['Combustível', 'Manutenção do veículo'];
 const catIn = (t, fc) => !fc || (CAT_GROUPS[fc] ? CAT_GROUPS[fc].includes(catOf(t)) : catOf(t) === fc);
 const TYPE_LABEL = { out: 'Despesa', in: 'Receita', roll: 'Rolagem', third: 'Gasto de outra pessoa', recv: 'Outra pessoa me pagou', pay: 'Adiantamento de fatura' };
 const DEFAULT_ACCTS = [
@@ -445,7 +446,7 @@ function renderMes() {
       </div>
       <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Saldo do mês dia a dia"></svg></div>
       <div class="leg"><span><i style="background:var(--bink)"></i>Saldo do mês, dia a dia</span><span><i style="background:var(--acc)"></i>Gastos do dia</span></div>`;
-    const names = [...new Set([...Object.keys(g), ...Object.keys(S.cfg.budgets).filter(k => S.cfg.budgets[k] > 0)])].filter(n => !CAT_GROUPS[n]).sort((a, b) => (g[b] || 0) - (g[a] || 0));
+    const names = [...new Set([...Object.keys(g), ...VEH, ...Object.keys(S.cfg.budgets).filter(k => S.cfg.budgets[k] > 0 && CATS_OUT.includes(k))])].filter(n => !CAT_GROUPS[n]).sort((a, b) => (g[b] || 0) - (g[a] || 0));
     const thL = list.filter(t => t.type === 'third' && (!S.fa || t.acct === S.fa)), thV = sumAmt(thL);
     const grpT = Object.values(CAT_GROUPS).map(v => v.reduce((a, c) => a + (g[c] || 0), 0));
     const mx = Math.max(1, thV, ...grpT, ...names.map(n => Math.max(g[n] || 0, S.cfg.budgets[n] || 0)));
@@ -1106,7 +1107,6 @@ document.addEventListener('submit', e => {
 
 /* ---------------- Início ---------------- */
 // Uma vez só: ajusta categorias antigas do veículo (Transporte, Carro/Moto, Manutenção, Financiamento…).
-const VEH = CAT_GROUPS['Veículo'];
 let migDone = false;
 function vehCat(txt, fallback) { const c = catFromText(txt); return VEH.includes(c) ? c : fallback; }
 const OLD_VEH = { 'Carro/Moto': 'm', 'Manutenção': 'Manutenção do veículo', 'Financiamento do veículo': 'Transporte', 'Documentos e seguro': 'Transporte' };
