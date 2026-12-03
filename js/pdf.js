@@ -419,7 +419,44 @@ export function parseInter(lines) {
   return { bank: 'Inter', card, close, due, total: tot ? money(tot[1]) : null, toPay: pay ? money(pay[1]) : null, prepaid: pre > 0 ? { amount: pre, date: close } : null, items };
 }
 
-export const PARSERS = [parseInter, parseFinanc, parseNubankConta, parseNubank, parseItauConta, parseItau, parseAlelo];
+// Fatura do cartão Mercado Pago.
+export function parseMercadoPago(lines) {
+  const txt = lines.join('\n');
+  if (!/Mercado Pago/i.test(txt) || !/Movimenta[cç][oõ]es na fatura/i.test(txt)) return null;
+  const v = txt.match(/Vencimento:\s*(\d{2})\/(\d{2})\/(\d{4})/), c = txt.match(/Fechamento da fatura\s*(\d{2})\/(\d{2})\/(\d{4})/);
+  if (!v || !c) return null;
+  const due = `${v[3]}-${v[2]}-${v[1]}`, close = `${c[3]}-${c[2]}-${c[1]}`, cY = +c[3], cM = +c[2];
+  const items = [];
+  let md = null;
+  for (const l of lines) {
+    if (/^Movimenta[cç][oõ]es na fatura/i.test(l)) { md = 'cred'; continue; }
+    if (/^Cart[aã]o .*\[\**\d{4}\]/i.test(l)) { md = 'buy'; continue; }
+    if (/^Total\b/i.test(l)) { md = null; continue; }
+    if (!md) continue;
+    const m = l.match(/^(\d{2})\/(\d{2})\s+(.+?)\s+R\$\s*(-?[\d.]+,\d{2})$/);
+    if (!m) continue;
+    let orig = m[3].trim(), inst = null;
+    const p = orig.match(/\s+Parcela (\d+) de (\d+)$/i);
+    if (p) { inst = [+p[1], +p[2]]; orig = orig.slice(0, p.index).trim(); }
+    const pdate = yearFor(+m[2], cY, cM) + '-' + m[2] + '-' + m[1];
+    let val = parseVal(m[4]), estOf = null;
+    if (md === 'cred') {
+      if (/^Pagamento/i.test(orig)) continue;
+      val = -Math.abs(val);
+      const e = orig.match(/^(?:Reembolso|Estorno|Devolu[cç][aã]o|Cr[eé]dito)\s+(?:de\s+)?(.+)$/i);
+      estOf = e ? e[1].trim() : orig;
+    }
+    // parcela de compra feita dentro deste ciclo (adiantada) fica na data da compra
+    const old = pdate <= dayIn(addMonths(close.slice(0, 7), -1), +close.slice(8));
+    items.push({ pdate, date: inst && inst[0] > 1 && old ? close : pdate, orig, desc: (val < 0 ? 'Estorno: ' + clean(estOf || orig) : clean(orig)), amount: val, inst, info: '', md: 'buy', estOf });
+  }
+  const tot = txt.match(/Consumos de [\d/]+ a [\d/]+\s*R\$\s*([\d.]+,\d{2})/i), pay = (lines.find(l => /^R\$\s*[\d.]+,\d{2}$/.test(l)) || '').match(/([\d.]+,\d{2})/);
+  const card = (txt.match(/\[\**(\d{4})\]/) || [])[1] || '';
+  const cred = items.filter(i => i.amount < 0).reduce((x, i) => x + i.amount, 0);
+  return { bank: 'Mercado Pago', card, close, due, total: tot ? r2(parseVal(tot[1]) + cred) : null, toPay: pay ? parseVal(pay[1]) : null, prepaid: null, items };
+}
+
+export const PARSERS = [parseInter, parseMercadoPago, parseFinanc, parseNubankConta, parseNubank, parseItauConta, parseItau, parseAlelo];
 
 export function parseAny(lines) {
   for (const P of PARSERS) { const r = P(lines); if (r && (r.items.length || r.loan)) return r; }

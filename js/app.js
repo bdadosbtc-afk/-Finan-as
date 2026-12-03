@@ -507,7 +507,7 @@ function renderMes() {
 }
 function filterCal(list) { return list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc)); }
 // parcela 2/x em diante não tem dia de compra no mês: o banco cobra no fechamento da fatura
-const oldInst = t => t.inst && t.inst.n > 1;
+const oldInst = t => t.inst && t.inst.n > 1 && !(t.pdate && t.pdate === t.date);
 const kfmt = v => { const a = Math.abs(v); return (v < 0 ? '−' : '') + (a >= 1000 ? (a / 1000).toFixed(a >= 10000 ? 0 : 1).replace('.', ',') + 'k' : Math.round(a)); };
 function calHtml(list, ym) {
   const day = {};
@@ -790,7 +790,7 @@ function renderImport() {
   const ok = I.f.check ? (Math.abs(ins - I.f.check.in) < 0.02 && Math.abs(outs - I.f.check.out) < 0.02 ? `<span class="pos">Entradas (${fmt(ins)}) e saídas (${fmt(outs)}) conferem com o extrato.</span>` : `<span class="neg">Lido: entradas ${fmt(ins)}, saídas ${fmt(outs)}; o extrato diz ${fmt(I.f.check.in)} e ${fmt(I.f.check.out)}. Confira.</span>`) : I.f.total == null ? '' : Math.abs(net - I.f.total) < 0.02 ? `<span class="pos">A soma confere com o total da fatura (${fmt(I.f.total)}).</span>` : `<span class="neg">A soma lida (${fmt(net)}) difere do total da fatura (${fmt(I.f.total)}). Confira.</span>`;
   const xs = items.filter(i => i.choice.startsWith('x:')).length;
   const rolls = items.filter(i => i.choice.startsWith('r:')), dups = items.filter(i => i.dup).length;
-  const fut = items.filter(i => i.inst && i.inst[0] < i.inst[1] && !i.cancelled).reduce((s, i) => s + (i.inst[1] - i.inst[0]), 0);
+  const fut = new Set(items.filter(i => i.inst && i.inst[0] < i.inst[1] && !i.cancelled).flatMap(i => Array.from({ length: i.inst[1] - i.inst[0] }, (_, j) => i.g + '_' + (i.inst[0] + j + 1))).filter(k => !items.some(o => o.inst && o.g + '_' + o.inst[0] === k))).size;
   $('#main').innerHTML = `<div class="card" style="margin-bottom:16px">
       <label>${I.f.statement ? 'Conta deste extrato' : 'Cartão desta fatura'}<select id="impAcct"><option value="">Escolha…</option>${accts().filter(a => I.f.acctType ? a.type === I.f.acctType : C.isCard(a)).map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="+">${I.f.statement ? 'Nova conta' : 'Novo cartão'}: ${esc(I.f.bank)}</option></select></label>
       <p class="note" style="margin-bottom:0">${items.length} lançamentos. ${ok}${I.f.prepaid ? `<br>Você adiantou ${fmt(I.f.prepaid.amount)} desta fatura em ${dBr(I.f.prepaid.date)}; o app desconta do valor a pagar${I.f.toPay ? ` (${fmt(I.f.toPay)})` : ''}.` : ''}${xs ? `<br>${xs} ficaram desmarcados por serem transferência entre suas contas ou pagamento de fatura (o cartão já conta esses gastos).` : ''}${I.f.balance ? `<br>Saldo em conta em ${dBr(I.f.balance.date)}: ${fmt(I.f.balance.value)}. Vai ser usado nos alertas.` : ''}${rolls.length ? `<br>${rolls.length} parecem rolagem (Pix no cartão), em laranja: diga o que cada um pagou.` : ''}${dups ? `<br>${dups} já ${dups > 1 ? 'estavam lançados e ficaram' : 'estava lançado e ficou'} desmarcado${dups > 1 ? 's' : ''}.` : ''}${fut ? `<br>As compras parceladas vão gerar ${fut} parcela${fut > 1 ? 's' : ''} prevista${fut > 1 ? 's' : ''} nas próximas faturas.` : ''}</p></div>
@@ -848,6 +848,7 @@ function doImport() {
         const id = 'i_' + it.g + '_' + k;
         const ex = S.txs.get(id);
         if (ex && (!ex.planned || newer)) continue;
+        if (I.items.some(o => o.g === it.g && o.inst && o.inst[0] === k)) continue; // parcela já veio nesta mesma fatura
         const off = k - it.inst[0];
         puts.push({ ...t, id, date: C.dayIn(C.addMonths(f.close.slice(0, 7), off), +f.close.slice(8, 10)), payDate: C.dayIn(C.addMonths(f.due.slice(0, 7), off), +f.due.slice(8, 10)), inst: { n: k, t: it.inst[1], g: it.g }, planned: true, ts: Date.now() });
       }
