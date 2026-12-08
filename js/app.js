@@ -1089,8 +1089,8 @@ function renderImgList(first) {
   const n = I.items.filter(x => x.ok).length;
   const body = `<label>Conta ou cartão<select id="ilAcct">${accts().map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
     <p class="note">Achei ${I.items.length} compras. Confira as datas: "Ontem", "Sábado" etc. foram contadas a partir de hoje.${I.cut ? ` ${I.cut === 1 ? '1 compra cortada no print ficou de fora' : I.cut + ' compras cortadas no print ficaram de fora'}.` : ''}</p>
-    ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span>${esc(x.desc || 'Sem nome')}${x.amount < 0 ? ' (estorno)' : ''}${x.dup ? `<br><small>Parece já lançada: ${esc(x.dup.desc || '')} ${dBr(x.dup.date)}</small>` : ''}</span><span class="vl">${fmt(x.amount)}</span></label>
-      <div class="g"><input type="date" data-ild="${i}" value="${x.date}" aria-label="Data"><select data-ilc="${i}" aria-label="Categoria">${CATS_OUT.map(c => `<option${c === x.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`).join('')}
+    ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span class="vl">${fmt(x.amount)}${x.amount < 0 ? ' (estorno)' : ''}${x.dup ? `<br><small>Parece já lançada: ${esc(x.dup.desc || '')} ${dBr(x.dup.date)}</small>` : ''}</span></label>
+      <div class="g"><input data-ilt="${i}" value="${esc(x.desc)}" placeholder="Descrição" maxlength="80" aria-label="Descrição" style="grid-column:1/-1"><input type="date" data-ild="${i}" value="${x.date}" aria-label="Data"><select data-ilc="${i}" aria-label="Categoria">${CATS_OUT.map(c => `<option${c === x.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`).join('')}
     <button class="go" id="ilSave" style="width:100%;margin-top:14px"${n ? '' : ' disabled'}>${n ? `Lançar ${n} ${n === 1 ? 'compra' : 'compras'}` : 'Nenhuma marcada'}</button>`;
   S.detKey = null; S.detBack = null;
   const top = $('.detw').scrollTop;
@@ -1103,6 +1103,7 @@ $('#detB').addEventListener('change', e => {
   if (el.dataset.il) { const x = I.items[+el.dataset.il]; x.ok = el.checked; x.touched = true; renderImgList(); return; }
   if (el.dataset.ild) { const x = I.items[+el.dataset.ild]; if (/^\d{4}-\d{2}-\d{2}$/.test(el.value)) { x.date = el.value; renderImgList(); } return; }
   if (el.dataset.ilc) { I.items[+el.dataset.ilc].cat = el.value; }
+  if (el.dataset.ilt) { I.items[+el.dataset.ilt].desc = el.value.trim(); }
 });
 $('#detB').addEventListener('click', e => {
   if (e.target.id !== 'ilSave' || !S.il) return;
