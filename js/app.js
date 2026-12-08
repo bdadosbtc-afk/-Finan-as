@@ -760,7 +760,7 @@ function buildImportItems() {
     if (!existing) {
       const cands = txArr.filter(t => t.acct === acctId && !t.src && !used.has(t.id) && isIn(t) === (it.amount < 0) && Math.abs(Math.abs(t.amount) - Math.abs(it.amount)) < 0.005
         && (f.due ? t.payDate === f.due : days(t.payDate || t.date, it.date) <= 3));
-      if (!f.due) cands.sort((a, b) => days(a.payDate || a.date, it.date) - days(b.payDate || b.date, it.date));
+      cands.sort((a, b) => f.due ? days(a.date, it.date) - days(b.date, it.date) : days(a.payDate || a.date, it.date) - days(b.payDate || b.date, it.date));
       manual = cands[0] || null;
       if (manual) used.add(manual.id);
     }
@@ -1080,12 +1080,21 @@ function openImgList(r) {
   renderImgList(true);
   const d = $('#det'); if (!d.open) d.showModal();
 }
-function ilDup(x) {
-  return txArr.find(t => t.acct === S.il.acct && Math.abs(Math.abs(t.amount) - Math.abs(x.amount)) < 0.01 && Math.abs(new Date(t.date) - new Date(x.date)) <= 864e5 * 3);
+// Cada lançamento existente casa com uma compra só, a de data mais próxima
+// (ex.: 3 marmitas iguais em dias seguidos e só 1 lançada → só 1 aparece como repetida).
+function ilDups(items) {
+  const day = (a, b) => Math.abs(new Date(a) - new Date(b)) / 864e5;
+  const pairs = [];
+  items.forEach((x, i) => { for (const t of txArr) if (t.acct === S.il.acct && Math.abs(Math.abs(t.amount) - Math.abs(x.amount)) < 0.01 && day(t.date, x.date) <= 3) pairs.push([day(t.date, x.date), i, t]); });
+  pairs.sort((a, b) => a[0] - b[0]);
+  const out = new Map(), usedT = new Set();
+  for (const [, i, t] of pairs) if (!out.has(i) && !usedT.has(t.id)) { out.set(i, t); usedT.add(t.id); }
+  return out;
 }
 function renderImgList(first) {
   const I = S.il;
-  I.items.forEach(x => { x.dup = ilDup(x); if (!x.touched) x.ok = !x.dup; });
+  const dups = ilDups(I.items);
+  I.items.forEach((x, i) => { x.dup = dups.get(i) || null; if (!x.touched) x.ok = !x.dup; });
   const n = I.items.filter(x => x.ok).length;
   const body = `<label>Conta ou cartão<select id="ilAcct">${accts().map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
     <p class="note">Achei ${I.items.length} compras. Confira as datas: "Ontem", "Sábado" etc. foram contadas a partir de hoje.${I.cut ? ` ${I.cut === 1 ? '1 compra cortada no print ficou de fora' : I.cut + ' compras cortadas no print ficaram de fora'}.` : ''}</p>
