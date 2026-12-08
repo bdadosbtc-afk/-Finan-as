@@ -1,5 +1,6 @@
 import * as C from './calc.js';
 import { pdfLines, parseAny, guessChoice, mkey, catFromText } from './pdf.js';
+import { answer as askAnswer, EXAMPLES as ASK_EX } from './ask.js';
 
 const FIREBASE = {
   apiKey: 'AIzaSyB12tbMR-MrdJ8VJDxqHAYm6SxwJdoIQ8E',
@@ -376,6 +377,32 @@ function openDet(key, back) {
   const d = $('#det'); if (!d.open) d.showModal();
 }
 $('#detX').addEventListener('click', () => $('#det').close());
+
+/* ---------------- Perguntas ---------------- */
+function askBox(v = '') {
+  return `<form class="ask" autocomplete="off"><input name="q" value="${esc(v)}" placeholder="Pergunte sobre seus gastos" enterkeyhint="search" aria-label="Pergunte sobre seus gastos"><button class="go" type="submit">Perguntar</button></form>`;
+}
+function openAsk(q) {
+  q = (q || '').trim(); if (!q) return;
+  const ctx = { txs: txArr, accounts: accts(), cats: [...new Set([...CATS_OUT, ...CATS_IN, ...txArr.map(catOf)])], groups: CAT_GROUPS, today: today(), catOf, effect: C.effect, people: C.people(txArr, today()), fmt };
+  let r = null;
+  try { r = askAnswer(q, ctx); } catch (e) { console.error(e); }
+  const chips = ASK_EX.filter(x => x !== q).slice(0, 6).map(x => `<button type="button" class="chip" data-ask="${esc(x)}">${esc(x)}</button>`).join('');
+  let body = askBox(q);
+  if (!r) body += `<p class="ans">Não entendi essa pergunta.</p><p class="note">Pergunte sobre um período (hoje, essa semana, esse mês, novembro), uma categoria (combustível, mercado, restaurante…), uma conta (Alelo, Nubank…) ou o nome de uma loja. Exemplos:</p><div class="chips">${chips}</div>`;
+  else {
+    body += `<p class="ans">${esc(r.head)}</p>${r.sub ? `<p class="note">${esc(r.sub)}</p>` : ''}`;
+    if (r.rows && r.rows.length) body += `${r.rowsTitle ? `<h3 class="askh">${esc(r.rowsTitle)}</h3>` : ''}${r.rows.map(([n, v, x]) => `<div class="row"><span>${esc(n)}${x ? `<br><small class="note">${esc(x)}</small>` : ''}</span><span class="vl">${fmt(v)}</span></div>`).join('')}`;
+    if (r.list && r.list.length) body += `${r.listTitle || (r.rows && r.rows.length) ? `<h3 class="askh">${esc(r.listTitle || 'Lançamentos')}</h3>` : ''}${txTable(r.list, 'date')}`;
+    if (r.note) body += `<p class="note">${esc(r.note)}</p>`;
+    body += `<p class="note" style="margin-top:14px">Outras perguntas:</p><div class="chips">${chips}</div>`;
+  }
+  S.detKey = null; S.detBack = null;
+  $('#detT').textContent = 'Pergunta'; $('#detB').innerHTML = body; $('#detB').scrollTop = 0; $('.detw').scrollTop = 0;
+  const d = $('#det'); if (!d.open) d.showModal();
+}
+document.addEventListener('submit', e => { if (e.target.matches('form.ask')) { e.preventDefault(); const v = e.target.q.value; e.target.q.blur(); openAsk(v); } });
+document.addEventListener('click', e => { const a = e.target.closest('[data-ask]'); if (a) { e.preventDefault(); openAsk(a.dataset.ask); } });
 $('#det').addEventListener('click', e => { if (e.target.id === 'det') $('#det').close(); });
 
 /* ---------------- Telas ---------------- */
@@ -436,7 +463,7 @@ function renderMes() {
     const g = {};
     for (const t of list) { if (S.fa && t.acct !== S.fa) continue; const e = C.effect(t); if (t.type === 'out') g[t.cat || 'Outros'] = (g[t.cat || 'Outros'] || 0) + e.exp; else if (t.type === 'roll' && e.fee) g['Juros, taxas e impostos'] = (g['Juros, taxas e impostos'] || 0) + e.fee; }
     const top = Object.entries(g).sort((a, b) => b[1] - a[1])[0];
-    $('#hero').innerHTML = `<h1>${!list.length ? `Nenhum lançamento em ${mn} ainda` : s.net >= 0 ? `Sobraram ${fmt(s.net)} em ${mn}` : `Faltaram ${fmt(-s.net)} em ${mn}`}</h1>
+    $('#hero').innerHTML = `${askBox()}<h1>${!list.length ? `Nenhum lançamento em ${mn} ainda` : s.net >= 0 ? `Sobraram ${fmt(s.net)} em ${mn}` : `Faltaram ${fmt(-s.net)} em ${mn}`}</h1>
       <p class="sub">${top && s.exp > 0 ? `Maior gasto: ${esc(top[0])}, ${fmt(top[1])} (${Math.round(top[1] / s.exp * 100)}% dos seus gastos).` : 'Visão por data da compra: mostra onde o dinheiro foi.'}</p>
       <div class="figs">
         <div class="fg" data-fig="c-inc" role="button" tabindex="0"><span>Entradas</span><div class="big">${fmt(s.inc)}</div><small>receitas do mês</small></div>
@@ -486,7 +513,7 @@ function renderMes() {
     chart(() => daily($('#chart'), list, ym));
   } else {
     const c = C.cashMonth(txFor(ym), accts(), ym);
-    $('#hero').innerHTML = `<h1>${c.out || c.inTotal ? (c.net >= 0 ? `Sobram ${fmt(c.net)} na conta em ${mn}` : `Faltam ${fmt(-c.net)} na conta em ${mn}`) : `Nada entra nem sai em ${mn} ainda`}</h1>
+    $('#hero').innerHTML = `${askBox()}<h1>${c.out || c.inTotal ? (c.net >= 0 ? `Sobram ${fmt(c.net)} na conta em ${mn}` : `Faltam ${fmt(-c.net)} na conta em ${mn}`) : `Nada entra nem sai em ${mn} ainda`}</h1>
       <p class="sub">Visão por pagamento: cada compra no cartão aparece no mês em que a fatura vence.</p>
       <div class="figs">
         <div class="fg" data-fig="k-in" role="button" tabindex="0"><span>Entra na conta</span><div class="big">${fmt(c.inTotal)}</div><small>${c.recv ? `receitas ${fmt0(c.inflow)} · de terceiros ${fmt0(c.recv)}` : 'receitas do mês'}</small></div>
