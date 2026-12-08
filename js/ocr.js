@@ -26,7 +26,7 @@ function getWorker() {
 // Reduz fotos grandes e clareia prints em modo escuro (texto claro em fundo escuro lê mal).
 async function prepare(file) {
   const bmp = await createImageBitmap(file);
-  const k = Math.min(1, 2200 / Math.max(bmp.width, bmp.height));
+  const k = Math.min(Math.sqrt(6e6 / (bmp.width * bmp.height)), Math.max(1, 1600 / bmp.width), 2);
   const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
   const g = cv.getContext('2d'); g.drawImage(bmp, 0, 0, w, h);
@@ -104,11 +104,53 @@ function guessAcct(text, accounts, type) {
   return (hits.find(a => wantCard ? isCard(a) : wantBank ? a.type === 'bank' : false) || hits[0]).id;
 }
 
+// Data escrita sozinha numa linha de lista: Hoje, Ontem, Sábado, 01/12/2026, 5 de dez…
+const WD = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+function lineDate(l, today) {
+  const n = norm(l).replace(/[^a-z0-9/ :,-]/g, ' ').trim();
+  const t = new Date(today + 'T12:00:00');
+  if (/^hoje\b/.test(n) || /^\d{1,2}:\d{2}$/.test(n) || /^(ha|agora)\b/.test(n)) return today;
+  if (/^ontem\b/.test(n)) { t.setDate(t.getDate() - 1); return iso(t); }
+  const w = n.match(/^(domingo|segunda|terca|quarta|quinta|sexta|sabado)\b/);
+  if (w && !/\d{1,2}\/\d{1,2}/.test(n)) { const k = WD.indexOf(w[1]); let back = (t.getDay() - k + 7) % 7 || 7; t.setDate(t.getDate() - back); return iso(t); }
+  if (/^(\w+[ ,-]*)?\d{1,2}\s?\/\s?\d{1,2}|^\d{1,2} de [a-z]{3}/.test(n) && n.length < 30) return findDate(l, today);
+  return null;
+}
+
+const NOTITEM = /limite|saldo|dispon[ií]vel|total|fatura atual|fatura fechada|pagamento m[ií]nimo|valor m[ií]nimo/i;
+// Print com várias compras (histórico da Carteira, extrato do app do banco, várias notificações).
+function parseList(lines, ctx) {
+  const items = []; let pending = null, cut = 0;
+  const used = new Set();
+  lines.forEach((l, i) => {
+    const m = l.match(MONEY);
+    if (m) {
+      const before = l.slice(0, m.index).replace(/[+\-–]\s*$/, '');
+      let desc = cleanDesc(before);
+      if (!desc && i > 0 && !used.has(i - 1) && !lineDate(lines[i - 1], ctx.today) && !MONEY.test(lines[i - 1])) desc = cleanDesc(lines[i - 1]);
+      const ref = /\+\s*R|estorno|reembolso|devolu|cancelad/i.test(l);
+      if (NOTITEM.test(before)) return;
+      pending = { desc, amount: r2(val(m[1]) * (ref ? -1 : 1)), date: null, cat: null, line: i };
+      items.push(pending); used.add(i);
+      return;
+    }
+    if (pending && !pending.date) { const d = lineDate(l, ctx.today); if (d) { pending.date = d; used.add(i); } }
+  });
+  const out = items.filter(x => x.date && x.amount);
+  cut = items.length - out.length;
+  for (const x of out) x.cat = x.amount > 0 ? catFromText(x.desc) : null;
+  return { items: out, cut };
+}
+
 // text: o que o leitor achou; ctx: { today, accounts }
 export function parseImageText(text, ctx) {
   const raw = String(text || '').replace(/\r/g, '');
   const lines = raw.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const s = lines.join(' ');
+  if (!RECEIPT.test(s) && lines.filter(l => MONEY.test(l)).length >= 2) {
+    const L = parseList(lines, ctx);
+    if (L.items.length >= 2) return { kind: 'lista', items: L.items, cut: L.cut, acct: guessAcct(s, ctx.accounts || [], 'out') };
+  }
   const out = { kind: RECEIPT.test(s) ? 'nota' : 'aviso', type: 'out', amount: null, date: null, desc: '', cat: null, acct: null, inst: 1 };
 
   if (out.kind === 'nota') {

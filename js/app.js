@@ -1006,6 +1006,7 @@ $('#fFile').addEventListener('change', async () => {
     r = parseImageText(text, { today: today(), accounts: accts() });
   } catch (e) { console.error(e); btn.disabled = false; msg.textContent = 'Não consegui abrir o leitor. Verifique a internet na primeira vez e tente de novo.'; return; }
   btn.disabled = false;
+  if (r.kind === 'lista') { msg.hidden = true; dlg.close(); openImgList(r); return; }
   if (!r.amount && !r.desc) { msg.textContent = 'Não consegui ler essa imagem. Tente um print mais nítido ou preencha à mão.'; return; }
   F.type = r.type;
   const learned = r.desc && (S.cfg.rules || {})[mkey(r.desc)];
@@ -1069,6 +1070,48 @@ $('#form').addEventListener('submit', e => {
   dlg.close();
   if (!F.editing && !date.startsWith(curYm()) && S.view === 'mes' && S.mode === 'comp') S.cur = date.slice(0, 7);
   toast(F.editing ? 'Alterado' : n > 1 ? `Lançado em ${n} parcelas` : 'Lançado');
+});
+
+/* ---------------- Várias compras num print ---------------- */
+function openImgList(r) {
+  const rules = S.cfg.rules || {};
+  const cardId = r.acct || (accts().find(C.isCard) || accts()[0]).id;
+  S.il = { acct: cardId, cut: r.cut, items: r.items.map(x => { const l = rules[mkey(x.desc)]; return { ...x, cat: l && l.startsWith('c:') ? l.slice(2) : x.cat || 'Outros', ok: true, touched: false }; }) };
+  renderImgList(true);
+  const d = $('#det'); if (!d.open) d.showModal();
+}
+function ilDup(x) {
+  return txArr.find(t => t.acct === S.il.acct && Math.abs(Math.abs(t.amount) - Math.abs(x.amount)) < 0.01 && Math.abs(new Date(t.date) - new Date(x.date)) <= 864e5 * 3);
+}
+function renderImgList(first) {
+  const I = S.il;
+  I.items.forEach(x => { x.dup = ilDup(x); if (!x.touched) x.ok = !x.dup; });
+  const n = I.items.filter(x => x.ok).length;
+  const body = `<label>Conta ou cartão<select id="ilAcct">${accts().map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+    <p class="note">Achei ${I.items.length} compras. Confira as datas: "Ontem", "Sábado" etc. foram contadas a partir de hoje.${I.cut ? ` ${I.cut === 1 ? '1 compra cortada no print ficou de fora' : I.cut + ' compras cortadas no print ficaram de fora'}.` : ''}</p>
+    ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span>${esc(x.desc || 'Sem nome')}${x.amount < 0 ? ' (estorno)' : ''}${x.dup ? `<br><small>Parece já lançada: ${esc(x.dup.desc || '')} ${dBr(x.dup.date)}</small>` : ''}</span><span class="vl">${fmt(x.amount)}</span></label>
+      <div class="g"><input type="date" data-ild="${i}" value="${x.date}" aria-label="Data"><select data-ilc="${i}" aria-label="Categoria">${CATS_OUT.map(c => `<option${c === x.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`).join('')}
+    <button class="go" id="ilSave" style="width:100%;margin-top:14px"${n ? '' : ' disabled'}>${n ? `Lançar ${n} ${n === 1 ? 'compra' : 'compras'}` : 'Nenhuma marcada'}</button>`;
+  S.detKey = null; S.detBack = null;
+  const top = $('.detw').scrollTop;
+  $('#detT').textContent = 'Compras do print'; $('#detB').innerHTML = body;
+  if (first) { $('#detB').scrollTop = 0; $('.detw').scrollTop = 0; } else $('.detw').scrollTop = top;
+}
+$('#detB').addEventListener('change', e => {
+  const el = e.target, I = S.il; if (!I) return;
+  if (el.id === 'ilAcct') { I.acct = el.value; renderImgList(); return; }
+  if (el.dataset.il) { const x = I.items[+el.dataset.il]; x.ok = el.checked; x.touched = true; renderImgList(); return; }
+  if (el.dataset.ild) { const x = I.items[+el.dataset.ild]; if (/^\d{4}-\d{2}-\d{2}$/.test(el.value)) { x.date = el.value; renderImgList(); } return; }
+  if (el.dataset.ilc) { I.items[+el.dataset.ilc].cat = el.value; }
+});
+$('#detB').addEventListener('click', e => {
+  if (e.target.id !== 'ilSave' || !S.il) return;
+  const I = S.il, a = acct(I.acct), now = Date.now();
+  const puts = I.items.filter(x => x.ok).map((x, k) => ({ id: newId() + k, type: 'out', amount: x.amount, date: x.date, desc: x.desc, acct: a.id, cat: x.cat, ts: now + k, payDate: C.dueFor(a, x.date) }));
+  if (!puts.length) return;
+  store.batch(puts, []);
+  S.il = null; $('#det').close();
+  toast(`Lançadas ${puts.length} ${puts.length === 1 ? 'compra' : 'compras'}`);
 });
 
 /* ---------------- Eventos ---------------- */
