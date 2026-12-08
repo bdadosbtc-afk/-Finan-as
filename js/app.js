@@ -1088,17 +1088,18 @@ function ilDups(items) {
   items.forEach((x, i) => { for (const t of txArr) if (t.acct === S.il.acct && Math.abs(Math.abs(t.amount) - Math.abs(x.amount)) < 0.01 && day(t.date, x.date) <= 3) pairs.push([day(t.date, x.date), i, t]); });
   pairs.sort((a, b) => a[0] - b[0]);
   const out = new Map(), usedT = new Set();
-  for (const [, i, t] of pairs) if (!out.has(i) && !usedT.has(t.id)) { out.set(i, t); usedT.add(t.id); }
+  for (const [d, i, t] of pairs) if (!out.has(i) && !usedT.has(t.id)) { out.set(i, { t, exact: d < 0.5 }); usedT.add(t.id); }
   return out;
 }
 function renderImgList(first) {
   const I = S.il;
   const dups = ilDups(I.items);
-  I.items.forEach((x, i) => { x.dup = dups.get(i) || null; if (!x.touched) x.ok = !x.dup; });
+  // mesma data = quase certeza de repetida (vem desmarcada); 1 a 3 dias = só um aviso (vem marcada)
+  I.items.forEach((x, i) => { const m = dups.get(i); x.dup = m ? m.t : null; x.exact = !!(m && m.exact); if (!x.touched) x.ok = !x.exact; });
   const n = I.items.filter(x => x.ok).length;
   const body = `<label>Conta ou cartão<select id="ilAcct">${accts().map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
     <p class="note">Achei ${I.items.length} compras. Confira as datas: "Ontem", "Sábado" etc. foram contadas a partir de hoje.${I.cut ? ` ${I.cut === 1 ? '1 compra cortada no print ficou de fora' : I.cut + ' compras cortadas no print ficaram de fora'}.` : ''}</p>
-    ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span class="vl">${fmt(x.amount)}${x.amount < 0 ? ' (estorno)' : ''}${x.dup ? `<br><small>Parece já lançada: ${esc(x.dup.desc || '')} ${dBr(x.dup.date)}</small>` : ''}</span></label>
+    ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span class="vl">${fmt(x.amount)}${x.amount < 0 ? ' (estorno)' : ''}${x.dup ? `<br><small>${x.exact ? `Parece já lançada: ${esc(x.dup.desc || 'sem descrição')}` : `Tem uma parecida em ${dBr(x.dup.date)} (${esc(x.dup.desc || 'sem descrição')}), confira`}</small>` : ''}</span></label>
       <div class="g"><input data-ilt="${i}" value="${esc(x.desc)}" placeholder="Descrição" maxlength="80" aria-label="Descrição" style="grid-column:1/-1"><input type="date" data-ild="${i}" value="${x.date}" aria-label="Data"><select data-ilc="${i}" aria-label="Categoria">${CATS_OUT.map(c => `<option${c === x.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`).join('')}
     <button class="go" id="ilSave" style="width:100%;margin-top:14px"${n ? '' : ' disabled'}>${n ? `Lançar ${n} ${n === 1 ? 'compra' : 'compras'}` : 'Nenhuma marcada'}</button>`;
   S.detKey = null; S.detBack = null;
