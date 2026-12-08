@@ -61,6 +61,7 @@ main h2{font-size:23px;margin:0 0 12px}main h3{font-size:18px;margin:0 0 8px}
 section{margin-bottom:40px}
 .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
 .note{font-size:13px;color:var(--mute)}
+.imgbtn{width:100%;margin:0 0 12px;border:1px dashed var(--acc);color:var(--acc);background:transparent}.imgbtn:disabled{opacity:.6}
 .ask{display:flex;gap:8px;margin:0 0 16px}#hero .ask{margin:14px 0 18px}.ask input{flex:1;min-width:0}.ask button{flex:none}
 .ans{font:600 19px Outfit,sans-serif;margin:4px 0 6px;line-height:1.35}.askh{font-size:15px;margin:16px 0 4px;color:var(--mute)}
 .chips{display:flex;flex-wrap:wrap;gap:8px}.chip{min-height:36px;border-radius:18px;padding:0 14px;font-size:14px;background:#1c1c1c;border:1px solid var(--line)}
@@ -165,6 +166,7 @@ pre,.scroll{overflow-x:auto}
 <dialog id="det" aria-labelledby="detT"><div class="detw"><div class="deth"><h2 id="detT"></h2><button type="button" id="detX">Fechar</button></div><div id="detB"></div></div></dialog>
 <dialog id="dlg"><form id="form" method="dialog" autocomplete="off">
   <h2 id="fTitle">Novo lançamento</h2>
+  <button type="button" id="fImg" class="imgbtn">📷 Preencher por foto ou print</button><input type="file" id="fFile" accept="image/*" hidden><p class="note" id="fImgMsg" role="status" style="margin:-4px 0 12px" hidden></p>
   <div class="seg types" id="fType" role="group" aria-label="Tipo">
     <button type="button" data-t="out">Despesa</button><button type="button" data-t="in">Receita</button><button type="button" data-t="roll">Rolagem</button>
     <button type="button" data-t="third">Gasto de outra pessoa</button><button type="button" data-t="recv">Outra pessoa me pagou</button>

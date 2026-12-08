@@ -1,6 +1,7 @@
 import * as C from './calc.js';
 import { pdfLines, parseAny, guessChoice, mkey, catFromText } from './pdf.js';
 import { answer as askAnswer, EXAMPLES as ASK_EX } from './ask.js';
+import { readImage, parseImageText } from './ocr.js';
 
 const FIREBASE = {
   apiKey: 'AIzaSyB12tbMR-MrdJ8VJDxqHAYm6SxwJdoIQ8E',
@@ -984,7 +985,7 @@ function openForm(t, preset = {}) {
   $('#fPerson').value = t ? t.person || '' : preset.person || '';
   $('#fGot').value = t && t.type === 'roll' && +t.fee > 0 ? (t.amount - t.fee).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '';
   $('#fFixed').checked = !!(t && t.fixed);
-  $('#fDel').hidden = !t; $('#fMsg').textContent = '';
+  $('#fDel').hidden = !t; $('#fMsg').textContent = ''; $('#fImg').hidden = !!t; $('#fImg').disabled = false; $('#fImgMsg').hidden = true;
   formSync();
   if (t && t.cat) $('#fCat').value = t.cat;
   dlg.showModal();
@@ -993,6 +994,35 @@ function openForm(t, preset = {}) {
 document.querySelectorAll('#fType button').forEach(b => b.addEventListener('click', () => { F.type = b.dataset.t; formSync(); }));
 ['#fAcct', '#fDate', '#fInst', '#fVal'].forEach(s => $(s).addEventListener('input', formSync));
 $('#fCancel').addEventListener('click', () => dlg.close());
+// Preencher por imagem: lê o texto no aparelho e preenche o que achar; a pessoa confere e salva.
+$('#fImg').addEventListener('click', () => { $('#fFile').value = ''; $('#fFile').click(); });
+$('#fFile').addEventListener('change', async () => {
+  const file = $('#fFile').files[0]; if (!file) return;
+  const msg = $('#fImgMsg'), btn = $('#fImg'); msg.hidden = false;
+  btn.disabled = true; msg.textContent = 'Preparando o leitor…';
+  let r;
+  try {
+    const text = await readImage(file, m => { msg.textContent = m; });
+    r = parseImageText(text, { today: today(), accounts: accts() });
+  } catch (e) { console.error(e); btn.disabled = false; msg.textContent = 'Não consegui abrir o leitor. Verifique a internet na primeira vez e tente de novo.'; return; }
+  btn.disabled = false;
+  if (!r.amount && !r.desc) { msg.textContent = 'Não consegui ler essa imagem. Tente um print mais nítido ou preencha à mão.'; return; }
+  F.type = r.type;
+  const learned = r.desc && (S.cfg.rules || {})[mkey(r.desc)];
+  F.cat = learned && learned.startsWith('c:') ? learned.slice(2) : r.cat || F.cat;
+  if (r.acct) $('#fAcct').value = r.acct;
+  if (r.amount) $('#fVal').value = r.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
+  if (r.date) $('#fDate').value = r.date;
+  if (r.desc) $('#fDesc').value = r.desc;
+  formSync();
+  if (F.cat && [...$('#fCat').options].some(o => o.value === F.cat)) $('#fCat').value = F.cat;
+  if (r.inst > 1 && !$('#gInst').hidden) { $('#fInst').value = String(r.inst); formSync(); }
+  const miss = [!r.amount && 'valor', !r.desc && 'descrição', !r.date && 'data', !r.acct && 'conta', r.type === 'out' && !F.cat && 'categoria'].filter(Boolean);
+  const a = $('#fAcct').value, d0 = $('#fDate').value;
+  const dup = r.amount && txArr.find(x => x.acct === a && Math.abs(Math.abs(x.amount) - r.amount) < 0.01 && Math.abs(new Date(x.date) - new Date(d0)) <= 864e5 * 2);
+  msg.textContent = (dup ? `Atenção: já existe ${fmt(dup.amount)} em ${dBr(dup.date)} (${dup.desc || 'sem descrição'}) nessa conta. Pode ser repetido. ` : '')
+    + 'Confira os dados e toque em Salvar.' + (miss.length ? ' Não achei: ' + miss.join(', ') + '.' : '');
+});
 $('#fDel').addEventListener('click', () => {
   const t = F.editing; if (!t) return;
   del(t.id); dlg.close(); toast('Lançamento excluído', () => put(t));

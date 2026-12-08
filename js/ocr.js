@@ -1,0 +1,164 @@
+// Leitura de imagens (print de notificação, foto de nota fiscal), feita no próprio aparelho.
+// Usa o Tesseract local em /vendor: nada é enviado para fora.
+import { r2 } from './calc.js';
+import { catFromText } from './pdf.js';
+
+const BASE = new URL('../vendor/tesseract/', import.meta.url).href;
+
+function loadScript(src) {
+  return new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = () => no(new Error('load'));
+    document.head.appendChild(s);
+  });
+}
+
+let worker, progress = () => {};
+function getWorker() {
+  return worker || (worker = loadScript(BASE + 'tesseract.min.js')
+    .then(() => window.Tesseract.createWorker('por', 1, {
+      workerPath: BASE + 'worker.min.js', corePath: BASE, langPath: BASE + 'lang',
+      logger: m => progress(m),
+    }))
+    .catch(e => { worker = null; throw e; }));
+}
+
+// Reduz fotos grandes e clareia prints em modo escuro (texto claro em fundo escuro lê mal).
+async function prepare(file) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 2200 / Math.max(bmp.width, bmp.height));
+  const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d'); g.drawImage(bmp, 0, 0, w, h);
+  const img = g.getImageData(0, 0, w, h), d = img.data;
+  let sum = 0;
+  for (let i = 0; i < d.length; i += 4) { const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; d[i] = d[i + 1] = d[i + 2] = y; sum += y; }
+  const dark = sum / (d.length / 4) < 110;
+  if (dark) for (let i = 0; i < d.length; i += 4) d[i] = d[i + 1] = d[i + 2] = 255 - d[i];
+  g.putImageData(img, 0, 0);
+  return cv;
+}
+
+export async function readImage(file, onProgress = () => {}) {
+  progress = m => {
+    if (m.status === 'recognizing text') onProgress('Lendo o texto… ' + Math.round(m.progress * 100) + '%');
+    else if (/loading|initializ/.test(m.status)) onProgress('Preparando o leitor (só demora na primeira vez)…');
+  };
+  const w = await getWorker();
+  const cv = await prepare(file);
+  const { data } = await w.recognize(cv);
+  return data.text || '';
+}
+
+/* ---------------- Interpretação do texto ---------------- */
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const MONEY = /(?:R\s?[$S§5]\s?)(-?\d{1,3}(?:[.\s]\d{3})*,\s?\d{2}|-?\d+,\s?\d{2})/i;
+const MONEY_G = new RegExp(MONEY.source, 'gi');
+const NUM_G = /(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})(?![\d%])/g;
+const val = s => +s.replace(/[.\s]/g, '').replace(',', '.');
+const pad = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+function findDate(text, today) {
+  const t = new Date(today + 'T12:00:00');
+  let m = text.match(/\b(\d{1,2})\s?\/\s?(\d{1,2})\s?\/\s?(\d{4}|\d{2})\b/);
+  if (m) { const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; const d = new Date(y, m[2] - 1, +m[1], 12); if (d.getMonth() === m[2] - 1 && Math.abs(d - t) < 4e8 * 100) return iso(d); }
+  m = text.match(/\b(\d{1,2})\s?\/\s?(\d{1,2})\b(?!\s?\/)/);
+  if (m && +m[2] >= 1 && +m[2] <= 12 && +m[1] >= 1 && +m[1] <= 31) {
+    let d = new Date(t.getFullYear(), m[2] - 1, +m[1], 12);
+    if (d - t > 864e5 * 2) d = new Date(t.getFullYear() - 1, m[2] - 1, +m[1], 12);
+    return iso(d);
+  }
+  const n = norm(text);
+  if (/\bontem\b/.test(n)) { t.setDate(t.getDate() - 1); return iso(t); }
+  m = n.match(/\b(\d{1,2}) de (jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*\.?(?: de (\d{4}))?/);
+  if (m) {
+    const mo = 'jan fev mar abr mai jun jul ago set out nov dez'.split(' ').indexOf(m[2]);
+    let d = new Date(m[3] ? +m[3] : t.getFullYear(), mo, +m[1], 12);
+    if (!m[3] && d - t > 864e5 * 2) d.setFullYear(d.getFullYear() - 1);
+    return iso(d);
+  }
+  return null;
+}
+
+const STOPDESC = /\s+(?:para o|para seu|para sua|com o|com seu|com cart|no cart|no seu|na sua|no valor|valor|foi|esta|está|às|as \d|em \d|com final|final \d|cart[aã]o|no cr[eé]d|no d[eé]b|via|usando|aprovad|realizad|\d{1,2}:\d{2}|R\s?\$)/i;
+function cleanDesc(s) {
+  s = String(s || '').split(STOPDESC)[0].replace(/[|]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s\-–:.,"'*]+|[\s\-–:.,;!"'*]+$/g, '').trim();
+  if (s.length > 42) s = s.slice(0, 42).replace(/\s\S*$/, '');
+  return /[a-z]{2}/i.test(s) ? s : '';
+}
+
+const RECEIPT = /CNPJ|CUPOM|NFC-?E|DOCUMENTO AUXILIAR|VALOR A PAGAR|VALOR TOTAL|QTD\.? ?TOTAL|CONSUMIDOR|SAT N/i;
+const GENERIC = /^(nubank|nu|ita[uú]|inter|banco inter|mercado ?pago|alelo|caixa|bradesco|santander|c6|c6 bank|picpay|pagbank|google|google wallet|carteira|wallet|samsung|samsung wallet|agora|hoje|ontem|notifica[cç][aã]o|compra aprovada|compra realizada|compra no cr[eé]dito|compra no d[eé]bito|voc[eê] pagou|pix|pix enviado|pix recebido|transa[cç][aã]o aprovada)\b/i;
+
+function guessAcct(text, accounts, type) {
+  const n = norm(text);
+  const flat = n.replace(/\s/g, '');
+  const key = x => norm(x).replace(/\b(cartao|conta|credito|debito|corrente|de|do|da|vale|beneficio)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const has = k => k.length >= 2 && (new RegExp('\\b' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(n) || (k.length >= 5 && flat.includes(k.replace(/\s/g, ''))));
+  const hits = accounts.filter(a => [key(a.name), key(a.bank || '')].some(k => has(k) || (k === 'nubank' && /\bnu\b/.test(n))));
+  if (!hits.length) return null;
+  const isCard = a => a.type === 'card' || a.type === 'meal';
+  const wantCard = /credito|cartao|compra aprovada|compra realizada|parcela/.test(n) && !/debito|pix/.test(n);
+  const wantBank = /\bpix\b|debito|transferencia|recebeu|recebido/.test(n);
+  return (hits.find(a => wantCard ? isCard(a) : wantBank ? a.type === 'bank' : false) || hits[0]).id;
+}
+
+// text: o que o leitor achou; ctx: { today, accounts }
+export function parseImageText(text, ctx) {
+  const raw = String(text || '').replace(/\r/g, '');
+  const lines = raw.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const s = lines.join(' ');
+  const out = { kind: RECEIPT.test(s) ? 'nota' : 'aviso', type: 'out', amount: null, date: null, desc: '', cat: null, acct: null, inst: 1 };
+
+  if (out.kind === 'nota') {
+    // nota fiscal: total da compra e nome da loja (primeira linha "de texto" antes do CNPJ)
+    const pri = [/VALOR\s*A\s*PAGAR/i, /VALOR\s*(?:TOTAL|PAGO)/i, /^TOTAL\b(?!.*ITE)/i, /\bTOTAL\b(?!.*ITE)(?!.*TRIB)(?!.*DESC)/i];
+    for (const re of pri) {
+      const i = lines.findIndex(l => re.test(l));
+      if (i < 0) continue;
+      const nums = [...(lines[i] + ' ' + (lines[i + 1] || '')).matchAll(NUM_G)].map(m => val(m[1])).filter(v => v > 0);
+      const here = [...lines[i].matchAll(NUM_G)].map(m => val(m[1])).filter(v => v > 0);
+      const v = here.length ? here[here.length - 1] : nums[0];
+      if (v) { out.amount = v; break; }
+    }
+    const ci = lines.findIndex(l => /CNPJ/i.test(l));
+    const head = (ci > 0 ? lines.slice(0, ci) : lines.slice(0, 4));
+    const name = head.find(l => (l.match(/[a-zà-ú]/gi) || []).length >= 4 && !/DOCUMENTO|CUPOM|NFC|CONSUMIDOR|ELETR/i.test(l));
+    out.desc = cleanDesc(name);
+    out.date = findDate(s, ctx.today);
+    out.cat = catFromText(out.desc) || 'Mercado';
+  } else {
+    const n = norm(s);
+    if (/voce recebeu|recebeu um pix|pix recebido|transferencia recebida|recebimento|caiu na (sua )?conta|deposito recebido/.test(n)) out.type = 'in';
+    const am = s.match(MONEY) || s.match(/(\d{1,3}(?:\.\d{3})*,\d{2})/);
+    if (am) out.amount = Math.abs(val(am[1]));
+    // loja/pessoa: geralmente logo depois do valor ("R$ 25,90 em PADARIA X") ou depois de "em/a/para"
+    const pats = [
+      /compra(?:\s+de\s+R\s?[$S§5]\s?[\d.,\s]+)?\s+(?:aprovada|realizada|efetuada|autorizada)?\s*(?:no\s+cr[eé]dito\s+|no\s+d[eé]bito\s+)?(?:em|no|na)\s+(.+)/i,
+      new RegExp(MONEY.source + String.raw`\s*(?:,\s*)?(?:aprovad[ao]\s+)?(?:em|no|na|a|ao|para|com|de)\s+(.+)`, 'i'),
+      /(?:pagou|pagamento|enviado|enviou|transferiu|recebeu)[^\n]*?\s(?:a|ao|para|de|em)\s+(.+)/i,
+      /(?:estabelecimento|loja|local|favorecido|destinat[aá]rio|recebedor|pagador)\s*:?\s+(.+)/i,
+      /final\s*\d{4}\s*[-–:]\s*(.+)/i,
+    ];
+    const BAD = /^(o|a|os|as|seu|sua|um|uma|valor|cr[eé]dito|d[eé]bito|cart[aã]o|conta|visa|master|mastercard|elo|hipercard|amex)\b|•|\*{3}|\bfinal\b|\bvisa\b|\bmaster/i;
+    for (const re of pats) {
+      const m = s.match(re);
+      const d = m && cleanDesc(m[m.length - 1]);
+      if (d && !BAD.test(d) && !GENERIC.test(d)) { out.desc = d; break; }
+    }
+    if (!out.desc) {
+      // estilo carteira digital: nome da loja numa linha, valor na linha de baixo
+      const i = lines.findIndex(l => MONEY.test(l));
+      const cand = (i > 0 ? lines.slice(0, i).reverse() : lines).find(l => (l.match(/[a-zà-ú]/gi) || []).length >= 3 && !GENERIC.test(l) && !MONEY.test(l) && !/\d{1,2}:\d{2}/.test(l));
+      out.desc = cleanDesc(cand);
+    }
+    const p = n.match(/\b(\d{1,2})\s?x\b|em (\d{1,2}) parcelas/);
+    if (p) { const k = +(p[1] || p[2]); if (k > 1 && k <= 24) out.inst = k; }
+    out.date = findDate(s, ctx.today) || ctx.today;
+    out.cat = out.type === 'out' ? catFromText(out.desc) : null;
+  }
+  if (out.amount != null) out.amount = r2(out.amount);
+  out.acct = guessAcct(s, ctx.accounts || [], out.type);
+  return out;
+}

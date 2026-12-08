@@ -1,7 +1,7 @@
 // Guarda os arquivos do app para abrir rápido e funcionar sem internet.
 // Os dados ficam no cache do Firestore, não aqui.
-const CACHE = 'financas-v32';
-const CORE = ['./', 'index.html', 'js/app.js', 'js/calc.js', 'js/pdf.js', 'js/ask.js', 'manifest.webmanifest',
+const CACHE = 'financas-v33';
+const CORE = ['./', 'index.html', 'js/app.js', 'js/calc.js', 'js/pdf.js', 'js/ask.js', 'js/ocr.js', 'manifest.webmanifest',
   'vendor/firebase/firebase-app.js', 'vendor/firebase/firebase-auth.js', 'vendor/firebase/firebase-firestore.js',
   'icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
