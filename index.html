@@ -64,6 +64,7 @@ section{margin-bottom:40px}
 .imgbtn{width:100%;margin:0 0 12px;border:1px dashed var(--acc);color:var(--acc);background:transparent}.imgbtn:disabled{opacity:.6}
 .il{padding:10px 0;border-bottom:1px solid var(--line)}.il .chk{align-items:center}.il .chk span{flex:1;min-width:0}.il .vl{white-space:nowrap;font-weight:600}.il .g{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:8px 0 0 32px}.il.off{opacity:.55}.il small{color:var(--accd)}
 .catr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;margin-bottom:8px}.catr .note{white-space:nowrap}
+.hblk{border-bottom:1px solid var(--line)}.hblk summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;padding:10px 0;cursor:pointer;list-style:none;align-items:start}.hblk summary::-webkit-details-marker{display:none}.hblk summary span:first-child{color:var(--mute);font-size:14px;min-width:3em}.hblk[open] summary{color:var(--acc)}
 .ask{display:flex;gap:8px;margin:0 0 16px}#hero .ask{margin:14px 0 18px}.ask input{flex:1;min-width:0}.ask button{flex:none}
 .ans{font:600 19px Outfit,sans-serif;margin:4px 0 6px;line-height:1.35}.askh{font-size:15px;margin:16px 0 4px;color:var(--mute)}
 .chips{display:flex;flex-wrap:wrap;gap:8px}.chip{min-height:36px;border-radius:18px;padding:0 14px;font-size:14px;background:#1c1c1c;border:1px solid var(--line)}
@@ -108,7 +109,7 @@ tr.tx{cursor:pointer}tr.tx:hover td{background:var(--card)}
 tr.plan td{opacity:.65}
 .empty{padding:24px;text-align:center;color:var(--mute);background:var(--card);border-radius:14px}
 .fixbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--card);border-radius:12px;padding:10px 14px;margin-bottom:14px}
-.tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-template-columns:repeat(5,1fr);background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 .tabs a{display:flex;align-items:center;justify-content:center;height:var(--tabh);color:var(--mute);text-decoration:none;font-size:14px;font-weight:500}
 .tabs a[aria-current=page]{color:var(--ink);box-shadow:inset 0 3px 0 var(--acc)}
 .fab{position:fixed;right:max(18px,env(safe-area-inset-right));bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 16px);z-index:6;width:60px;height:60px;border-radius:30px;background:var(--acc);color:#000;font-size:32px;line-height:1;box-shadow:0 6px 18px rgba(0,0,0,.25)}
@@ -129,7 +130,7 @@ dialog h2{margin:0;font-size:22px}
 .pill{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--card);font-size:13px}
 @media(min-width:900px){
   body{padding-bottom:40px}
-  .tabs{position:sticky;top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--line);grid-template-columns:repeat(5,minmax(0,140px));justify-content:center;padding:0}
+  .tabs{position:sticky;top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--line);grid-template-columns:repeat(6,minmax(0,130px));justify-content:center;padding:0}
   .tabs a[aria-current=page]{box-shadow:inset 0 -3px 0 var(--acc)}
   .fab{bottom:28px}#toast{bottom:28px}
 }
@@ -160,7 +161,7 @@ pre,.scroll{overflow-x:auto}
   <div id="hero"></div>
 </div></header>
 <nav class="tabs" id="tabs" aria-label="Seções">
-  <a href="#mes">Mês</a><a href="#ano">Ano</a><a href="#proximos">Próximos</a><a href="#dividas">Dívidas</a><a href="#mais">Mais</a>
+  <a href="#mes">Mês</a><a href="#ano">Ano</a><a href="#proximos">Próximos</a><a href="#dividas">Dívidas</a><a href="#hist">Histórico</a><a href="#mais">Mais</a>
 </nav>
 <main class="band"><div class="wrap" id="main"></div></main>
 <button class="fab" id="add" aria-label="Novo lançamento">+</button>

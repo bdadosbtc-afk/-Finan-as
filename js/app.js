@@ -449,7 +449,7 @@ function render() {
   setHeader();
   drawFn = null;
   if (S.imp) return renderImport();
-  ({ mes: renderMes, ano: renderAno, proximos: renderProx, dividas: renderDiv, mais: renderMais }[S.view] || renderMes)();
+  ({ mes: renderMes, ano: renderAno, proximos: renderProx, dividas: renderDiv, hist: renderHist, mais: renderMais }[S.view] || renderMes)();
 }
 
 function filterList(list) {
@@ -479,6 +479,40 @@ function txTable(list, dateKey = 'date') {
   if (!list.length) return `<div class="empty">Nenhum lançamento aqui ainda. Toque em + para lançar, ou importe uma fatura em PDF.</div>`;
   const rows = list.slice().sort((a, b) => (b[dateKey] || b.date).localeCompare(a[dateKey] || a.date) || (b.ts || 0) - (a.ts || 0));
   return `<table class="stack"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria · conta</th><th class="num">Valor</th></tr></thead><tbody>${rows.map(t => `<tr class="tx${t.planned || t.projected ? ' plan' : ''}" data-id="${esc(t.id)}" tabindex="0"><td class="d">${dBr(t[dateKey] || t.date)}</td><td>${esc(t.desc || catOf(t))} ${txTags(t)}</td><td class="c">${esc(catOf(t))} · ${esc((acct(t.acct) || {}).name || '—')}</td><td class="num">${money(t)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+/* ---------------- Histórico: o que foi lançado, do mais recente para o mais antigo ---------------- */
+function renderHist() {
+  const all = txArr.filter(t => !t.planned && !t.projected).sort((a, b) => (b.ts || 0) - (a.ts || 0) || b.date.localeCompare(a.date));
+  // importação de fatura/extrato vira um bloco só (mesma conta, lançados juntos)
+  const blocks = [];
+  for (const t of all) {
+    const last = blocks[blocks.length - 1];
+    if (t.src && last && last.imp && last.acct === t.acct && Math.abs((last.ts0 || 0) - (t.ts || 0)) < 60000) { last.list.push(t); continue; }
+    blocks.push(t.src ? { imp: true, acct: t.acct, ts0: t.ts || 0, list: [t] } : { t });
+  }
+  const lim = 60 + (S.hn || 0) * 60, shown = blocks.slice(0, lim);
+  const dayKey = ts => { if (!ts) return ''; const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const dayName = k => { if (!k) return 'Lançados antes do histórico'; const t = today();
+    if (k === t) return 'Hoje'; const d = new Date(k + 'T12:00:00'), td = new Date(t + 'T12:00:00'), diff = Math.round((td - d) / 864e5);
+    if (diff === 1) return 'Ontem'; const w = d.toLocaleDateString('pt-BR', { weekday: 'long' }); return (diff < 7 ? cap(w) + ', ' : '') + dBrY(k); };
+  const hm = ts => ts ? new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+  const how = t => t.via === 'img' ? ' · por imagem' : '';
+  const row = t => `<tr class="tx" data-id="${esc(t.id)}" tabindex="0"><td class="d">${hm(t.ts)}</td><td>${esc(t.desc || catOf(t))} ${txTags(t)}<br><small class="note">compra ${dBr(t.date)}${t.inst && t.inst.t > 1 ? ` · em ${t.inst.t}x` : ''}${how(t)}</small></td><td class="c">${esc(catOf(t))} · ${esc((acct(t.acct) || {}).name || '—')}</td><td class="num">${money(t)}</td></tr>`;
+  const head = `<table class="stack"><thead><tr><th>Hora</th><th>Descrição</th><th>Categoria · conta</th><th class="num">Valor</th></tr></thead><tbody>`;
+  let html = '', cur = null, buf = '';
+  const flush = () => { if (buf) html += head + buf + '</tbody></table>'; buf = ''; };
+  for (const b of shown) {
+    const k = dayKey(b.t ? b.t.ts : b.ts0);
+    if (k !== cur) { flush(); html += `<h3 class="askh">${esc(dayName(k))}</h3>`; cur = k; }
+    if (b.t) { buf += row(b.t); continue; }
+    flush();
+    const a = acct(b.acct) || {}, tot = b.list.reduce((s, t) => s + (t.type === 'in' || t.type === 'recv' ? 0 : t.amount), 0);
+    html += `<details class="hblk"><summary><span>${hm(b.ts0)}</span><span><b>Importação ${esc(a.name || '')}</b><br><small class="note">${b.list.length} lançamento${b.list.length > 1 ? 's' : ''} · toque para ver</small></span><span class="num">${fmt(tot)}</span></summary>${head}${b.list.sort((x, y) => y.date.localeCompare(x.date)).map(row).join('')}</tbody></table></details>`;
+  }
+  flush();
+  $('#hero').innerHTML = `<h1>Histórico</h1><p class="sub">O que foi lançado, do mais recente para o mais antigo. Toque para editar.</p>`;
+  $('#main').innerHTML = all.length ? html + (blocks.length > lim ? `<div class="tools" style="margin-top:14px"><button data-act="histmore">Mostrar mais</button></div>` : '') : '<div class="empty">Nenhum lançamento ainda.</div>';
 }
 
 function renderMes() {
@@ -1129,7 +1163,7 @@ $('#fFile').addEventListener('change', async () => {
   btn.disabled = false;
   if (r.kind === 'lista') { msg.hidden = true; dlg.close(); openImgList(r); return; }
   if (!r.amount && !r.desc) { msg.textContent = 'Não consegui ler essa imagem. Tente um print mais nítido ou preencha à mão.'; return; }
-  F.type = r.type;
+  F.type = r.type; F.via = 'img';
   const learned = r.desc && (S.cfg.rules || {})[mkey(r.desc)];
   F.cat = learned && learned.startsWith('c:') ? resolveCat(learned.slice(2)) : r.cat ? resolveCat(r.cat) : F.cat;
   if (r.acct) $('#fAcct').value = r.acct;
@@ -1168,6 +1202,7 @@ $('#form').addEventListener('submit', e => {
     t.fee = got > 0 && got <= v ? C.r2(v - got) : 0;
   }
   if (type === 'third' || type === 'recv') t.person = person;
+  if (F.via && !F.editing) t.via = F.via;
   // a data de pagamento só muda se mudou a data, a conta ou se não havia (fatura importada mantém o vencimento real)
   if (!old.payDate || old.date !== date || old.acct !== a.id || !old.src) t.payDate = C.dueFor(a, date);
   if (old.planned && (old.date !== date)) t.payDate = C.dueFor(a, date);
@@ -1239,7 +1274,7 @@ $('#detB').addEventListener('change', e => {
 $('#detB').addEventListener('click', e => {
   if (e.target.id !== 'ilSave' || !S.il) return;
   const I = S.il, a = acct(I.acct), now = Date.now();
-  const puts = I.items.filter(x => x.ok).map((x, k) => ({ id: newId() + k, type: 'out', amount: x.amount, date: x.date, desc: x.desc, acct: a.id, cat: x.cat, ts: now + k, payDate: C.dueFor(a, x.date) }));
+  const puts = I.items.filter(x => x.ok).map((x, k) => ({ id: newId() + k, type: 'out', amount: x.amount, date: x.date, desc: x.desc, acct: a.id, cat: x.cat, ts: now + k, via: 'img', payDate: C.dueFor(a, x.date) }));
   if (!puts.length) return;
   store.batch(puts, []);
   S.il = null; $('#det').close();
@@ -1255,7 +1290,8 @@ $('#modeSeg').addEventListener('click', e => { const b = e.target.closest('[data
 window.addEventListener('hashchange', route);
 function route() {
   const v = location.hash.slice(1);
-  S.view = ['mes', 'ano', 'proximos', 'dividas', 'mais'].includes(v) ? v : 'mes';
+  S.view = ['mes', 'ano', 'proximos', 'dividas', 'hist', 'mais'].includes(v) ? v : 'mes';
+  if (S.view !== 'hist') S.hn = 0;
   if (S.imp && !S.imp.loading) S.imp = null;
   render(); window.scrollTo(0, 0);
 }
@@ -1303,6 +1339,7 @@ document.addEventListener('click', e => {
   else if (act === 'cash') { location.hash = '#mais'; setTimeout(() => $('#cashVal') && $('#cashVal').focus(), 50); }
   else if (act === 'savecash') { const v = C.parseVal($('#cashVal').value); S.cfg.cash = isFinite(v) ? { value: v, date: today() } : null; S.cfg.balances = {}; saveCfg(true); toast('Saldo salvo'); render(); }
   else if (act === 'newacct') { S.cfg.accounts = [...accts(), { id: 'a' + Date.now().toString(36), name: 'Novo cartão', type: 'card', closeDay: 30, dueDay: 10, limit: 0 }]; saveCfg(true); render(); }
+  else if (act === 'histmore') { S.hn = (S.hn || 0) + 1; render(); }
   else if (act === 'addcat') addCat(el.dataset.k);
   else if (act === 'delcatok') doDelCat(el.dataset.k, el.dataset.name, $('#delTo').value);
   else if (act === 'delacctok') doDelAcct(el.dataset.aid, $('#delTo').value);
