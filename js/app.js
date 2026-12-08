@@ -23,11 +23,26 @@ const mName = ym => MES[+ym.slice(5, 7) - 1];
 const dBr = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) : '';
 const dBrY = d => d ? d.split('-').reverse().join('/') : '';
 const newId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const CATS_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Combustível', 'Manutenção do veículo', 'Transporte', 'Saúde', 'Restaurantes', 'Lazer', 'Educação', 'Compras', 'Assinaturas', 'Juros, taxas e impostos', 'Outros'];
-const CATS_IN = ['Salário', 'Benefício', 'Freelance', 'Investimentos', 'Reembolso', 'Outros'];
-const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'] };
-const VEH = ['Combustível', 'Manutenção do veículo'];
-const catIn = (t, fc) => !fc || (CAT_GROUPS[fc] ? CAT_GROUPS[fc].includes(catOf(t)) : catOf(t) === fc);
+const DEF_OUT = ['Moradia', 'Mercado', 'Contas da casa', 'Combustível', 'Manutenção do veículo', 'Transporte', 'Saúde', 'Restaurantes', 'Lazer', 'Educação', 'Compras', 'Assinaturas', 'Juros, taxas e impostos', 'Outros'];
+const DEF_IN = ['Salário', 'Benefício', 'Freelance', 'Investimentos', 'Reembolso', 'Outros'];
+const DEF_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'] };
+// Categorias editáveis (Mais → Categorias); sem nada salvo, valem as padrão.
+const catsOut = () => (S.cfg && S.cfg.catsOut) || DEF_OUT;
+const catsIn = () => (S.cfg && S.cfg.catsIn) || DEF_IN;
+const fixChoice = c => c.startsWith('c:') ? 'c:' + resolveCat(c.slice(2)) : c.startsWith('i:') ? 'i:' + resolveCat(c.slice(2), catsIn()) : c;
+function catGroups() {
+  const g = (S.cfg && S.cfg.groups) || DEF_GROUPS, out = {}, ok = catsOut();
+  for (const [k, v] of Object.entries(g)) { const m = v.filter(c => ok.includes(c)); if (m.length > 1) out[k] = m; }
+  return out;
+}
+const vehCats = () => ['Combustível', 'Manutenção do veículo'].filter(c => catsOut().includes(c));
+// Categoria sugerida (leitor de fatura, de imagem…) que foi renomeada ou excluída: segue para a nova.
+function resolveCat(c, list = catsOut()) {
+  const map = (S.cfg && S.cfg.catMap) || {};
+  for (let i = 0; i < 6 && c && !list.includes(c) && map[c]; i++) c = map[c];
+  return c && list.includes(c) ? c : (list.includes('Outros') ? 'Outros' : list[list.length - 1]);
+}
+const catIn = (t, fc) => !fc || (catGroups()[fc] ? catGroups()[fc].includes(catOf(t)) : catOf(t) === fc);
 const TYPE_LABEL = { out: 'Despesa', in: 'Receita', roll: 'Rolagem', third: 'Gasto de outra pessoa', recv: 'Outra pessoa me pagou', pay: 'Adiantamento de fatura' };
 // Nome da conta com o tipo ao lado, para não confundir cartão com conta do mesmo banco.
 const ACCT_KIND = { card: 'cartão de crédito', bank: 'conta (débito/Pix)', voucher: 'vale', meal: 'vale', cash: 'dinheiro' };
@@ -59,6 +74,8 @@ function normCfg(c) {
   return {
     accounts: Array.isArray(c && c.accounts) && c.accounts.length ? c.accounts : DEFAULT_ACCTS,
     budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {}, loans: (c && c.loans) || [], migVeic: !!(c && c.migVeic), migVeic3: !!(c && c.migVeic3),
+    ...(c && Array.isArray(c.catsOut) && c.catsOut.length ? { catsOut: c.catsOut } : {}), ...(c && Array.isArray(c.catsIn) && c.catsIn.length ? { catsIn: c.catsIn } : {}),
+    ...(c && c.groups ? { groups: c.groups } : {}), ...(c && c.catMap ? { catMap: c.catMap } : {}),
   };
 }
 
@@ -393,7 +410,7 @@ function askBox(v = '') {
 }
 function openAsk(q) {
   q = (q || '').trim(); if (!q) return;
-  const ctx = { txs: txArr, accounts: accts(), cats: [...new Set([...CATS_OUT, ...CATS_IN, ...txArr.map(catOf)])], groups: CAT_GROUPS, today: today(), catOf, effect: C.effect, people: C.people(txArr, today()), fmt };
+  const ctx = { txs: txArr, accounts: accts(), cats: [...new Set([...catsOut(), ...catsIn(), ...txArr.map(catOf)])], groups: catGroups(), today: today(), catOf, effect: C.effect, people: C.people(txArr, today()), fmt };
   let r = null;
   try { r = askAnswer(q, ctx); } catch (e) { console.error(e); }
   const chips = ASK_EX.filter(x => x !== q).slice(0, 6).map(x => `<button type="button" class="chip" data-ask="${esc(x)}">${esc(x)}</button>`).join('');
@@ -452,9 +469,9 @@ function listHtml(list, dateKey) {
 }
 function filterBar() {
   const used = [...new Set(txArr.map(catOf).filter(Boolean))];
-  const cats = [...Object.keys(CAT_GROUPS), ...CATS_OUT.filter(c => used.includes(c)), ...used.filter(c => !CATS_OUT.includes(c))];
+  const cats = [...Object.keys(catGroups()), ...catsOut().filter(c => used.includes(c)), ...used.filter(c => !catsOut().includes(c))];
   const o = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
-  return `<div class="tools filt"><select id="fc" aria-label="Categoria">${o('', 'Todas as categorias', S.fc)}${cats.map(c => o(c, CAT_GROUPS[c] ? c + ' (' + CAT_GROUPS[c].join(' + ') + ')' : c, S.fc)).join('')}</select>
+  return `<div class="tools filt"><select id="fc" aria-label="Categoria">${o('', 'Todas as categorias', S.fc)}${cats.map(c => o(c, catGroups()[c] ? c + ' (' + catGroups()[c].join(' + ') + ')' : c, S.fc)).join('')}</select>
     <select id="fa" aria-label="Conta">${o('', 'Todas as contas', S.fa)}${accts().map(a => o(a.id, a.name, S.fa)).join('')}</select>
     ${S.fc || S.fa ? '<button data-act="clearf">Limpar filtro</button>' : ''}</div>`;
 }
@@ -482,21 +499,21 @@ function renderMes() {
       </div>
       <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Saldo do mês dia a dia"></svg></div>
       <div class="leg"><span><i style="background:var(--bink)"></i>Saldo do mês, dia a dia</span><span><i style="background:var(--acc)"></i>Gastos do dia</span></div>`;
-    const names = [...new Set([...Object.keys(g), ...VEH, ...Object.keys(S.cfg.budgets).filter(k => S.cfg.budgets[k] > 0 && CATS_OUT.includes(k))])].filter(n => !CAT_GROUPS[n]).sort((a, b) => (g[b] || 0) - (g[a] || 0));
+    const names = [...new Set([...Object.keys(g), ...vehCats(), ...Object.keys(S.cfg.budgets).filter(k => S.cfg.budgets[k] > 0 && catsOut().includes(k))])].filter(n => !catGroups()[n]).sort((a, b) => (g[b] || 0) - (g[a] || 0));
     const thL = list.filter(t => t.type === 'third' && (!S.fa || t.acct === S.fa)), thV = sumAmt(thL);
-    const grpT = Object.values(CAT_GROUPS).map(v => v.reduce((a, c) => a + (g[c] || 0), 0));
+    const grpT = Object.values(catGroups()).map(v => v.reduce((a, c) => a + (g[c] || 0), 0));
     const mx = Math.max(1, thV, ...grpT, ...names.map(n => Math.max(g[n] || 0, S.cfg.budgets[n] || 0)));
     const bar = v => `<div class="mt"><i style="width:${Math.max(0, v / mx * 100).toFixed(1)}%"></i></div>`;
     const catRow = (n, v = g[n] || 0, extra = '') => { const b = S.cfg.budgets[n] || 0, over = b && v > b, w = Math.max(0, b ? Math.min(100, v / b * 100) : v / mx * 100);
         return `<div class="row${over ? ' over' : ''}${S.fc === n ? ' sel' : ''}"><button class="link" data-cat="${esc(n)}">${esc(n)}</button><span class="vl">${b ? `${fmt(v)} de ${fmt(b)}` : fmt(v)}</span><div class="mt"><i style="width:${w.toFixed(1)}%"></i></div>${extra}<div class="bd">Limite <input data-bud="${esc(n)}" inputmode="decimal" placeholder="sem limite" value="${b ? esc(b.toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" aria-label="Limite de ${esc(n)}"><span>${b ? (over ? 'passou ' + fmt(v - b) : 'restam ' + fmt(b - v)) : ''}</span></div></div>`; }
-    const inGrp = new Set(Object.values(CAT_GROUPS).flat());
+    const inGrp = new Set(Object.values(catGroups()).flat());
     const fix = pendingFixed(ym);
     $('#main').innerHTML = `${alertsHtml()}
       ${filterBar()}
       <div class="grid"><section><h2>Gastos por categoria${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
       <p class="note" style="margin-top:-6px">Toque no nome da categoria para ver só os lançamentos dela. Limite mensal é opcional; se passar, a barra fica vermelha.</p>
       ${(() => {
-        const rows = Object.entries(CAT_GROUPS).map(([k, v]) => ({ n: k, v: v.reduce((a, c) => a + (g[c] || 0), 0), grp: v }))
+        const rows = Object.entries(catGroups()).map(([k, v]) => ({ n: k, v: v.reduce((a, c) => a + (g[c] || 0), 0), grp: v }))
           .concat(names.filter(n => !inGrp.has(n)).map(n => ({ n, v: g[n] || 0 }))).sort((a, b) => b.v - a.v);
         const html = rows.map(r => r.grp ? catRow(r.n, r.v, `<div class="parts">${r.grp.filter(c => g[c]).sort((a, b) => g[b] - g[a]).map(c => `<button class="link" data-cat="${esc(c)}">${esc(c)}</button> ${fmt(g[c])}`).join(' · ') || '<span>nada neste mês</span>'}</div>`) : catRow(r.n)).join('');
         return html || '<div class="empty">Seus gastos do mês aparecem aqui por categoria.</div>';
@@ -691,6 +708,7 @@ function renderMais() {
     <p class="note">Fechamento e vencimento definem em que fatura cada compra cai. Juros servem para comparar as saídas quando falta dinheiro.</p>
     ${accts().map(a => acctForm(a)).join('')}
     <div class="tools"><button data-act="newacct">Adicionar conta ou cartão</button></div>
+    ${catsHtml()}
   </section><section>
     <h2>Saldo em conta hoje</h2>
     <p class="note">Soma de todas as contas. Usado no alerta de faturas. É preenchido sozinho quando você importa extrato${Object.keys(S.cfg.balances || {}).length ? ` (${Object.entries(S.cfg.balances).map(([k, b]) => esc((acct(k) || {}).name || k) + ' ' + fmt(b.value) + ' em ' + dBr(b.date)).join(' · ')})` : ''}.</p>
@@ -713,6 +731,101 @@ function renderMais() {
     <div class="tools"><button data-act="logout">Sair</button></div>
   </section></div>`;
 }
+/* ---------------- Categorias e contas: editar, excluir ---------------- */
+const catList = k => k === 'in' ? catsIn() : catsOut();
+const catTxs = (k, c) => txArr.filter(t => t.cat === c && (k === 'in' ? t.type === 'in' : t.type !== 'in'));
+function catsHtml() {
+  const row = (k, c) => { const n = catTxs(k, c).length, fixed = c === 'Outros';
+    return `<div class="catr"><input data-catren="${k}" data-old="${esc(c)}" value="${esc(c)}" maxlength="30" aria-label="Nome da categoria"${fixed ? ' disabled' : ''}><span class="note">${n} lanç.</span>${fixed ? '<span></span>' : `<button type="button" data-catdel="${k}" data-name="${esc(c)}">Excluir</button>`}</div>`; };
+  const grp = Object.entries(catGroups()).map(([g, m]) => `${m.join(' e ')} aparecem juntas como ${g}`).join('; ');
+  return `<h2 style="margin-top:28px">Categorias</h2>
+    <p class="note">Para renomear, mude o nome e toque fora. Ao excluir, você escolhe para qual categoria vão os lançamentos. "Outros" não pode ser excluída.${grp ? ' ' + esc(grp) + '.' : ''}</p>
+    <h3 class="askh">De gastos</h3>${catsOut().map(c => row('out', c)).join('')}
+    <div class="tools"><input id="newCat_out" placeholder="Nova categoria de gasto" maxlength="30"><button data-act="addcat" data-k="out">Adicionar</button></div>
+    <h3 class="askh">De receitas</h3>${catsIn().map(c => row('in', c)).join('')}
+    <div class="tools"><input id="newCat_in" placeholder="Nova categoria de receita" maxlength="30"><button data-act="addcat" data-k="in">Adicionar</button></div>`;
+}
+function catNameErr(k, name, old) {
+  if (!name) return 'Digite um nome.';
+  const low = name.toLowerCase();
+  if (catList(k).some(c => c !== old && c.toLowerCase() === low)) return 'Já existe uma categoria com esse nome.';
+  if (Object.keys(catGroups()).some(g => g.toLowerCase() === low) || low === 'gastos de terceiros') return 'Esse nome já é usado pelo app.';
+  return '';
+}
+function setCats(k, list) { if (k === 'in') S.cfg.catsIn = list; else S.cfg.catsOut = list; }
+function addCat(k) {
+  const inp = $('#newCat_' + k), name = inp.value.trim().replace(/\s+/g, ' '), err = catNameErr(k, name);
+  if (err) { toast(err); return; }
+  const l = catList(k).filter(c => c !== 'Outros');
+  setCats(k, [...l, name, ...(catList(k).includes('Outros') ? ['Outros'] : [])]);
+  store.putCfg(S.cfg); toast('Categoria criada: ' + name); render();
+}
+// troca o nome (ou funde em outra) em tudo: lançamentos, limites, regras aprendidas, grupos
+function moveCat(k, from, to, removeFrom) {
+  const list = catList(k);
+  setCats(k, removeFrom ? list.filter(c => c !== from) : list.map(c => c === from ? to : c));
+  const pre = k === 'in' ? 'i:' : 'c:';
+  if (k !== 'in') {
+    const b = S.cfg.budgets || {}; if (b[from] != null) { if (!removeFrom || !b[to]) b[to] = b[from]; delete b[from]; }
+    const g = JSON.parse(JSON.stringify((S.cfg.groups) || DEF_GROUPS));
+    for (const m of Object.values(g)) { const i = m.indexOf(from); if (i >= 0) { if (removeFrom || m.includes(to)) m.splice(i, 1); else m[i] = to; } }
+    S.cfg.groups = g;
+  }
+  for (const r of Object.keys(S.cfg.rules || {})) if (S.cfg.rules[r] === pre + from) S.cfg.rules[r] = pre + to;
+  S.cfg.catMap = { ...(S.cfg.catMap || {}), [from]: to }; delete S.cfg.catMap[to];
+  store.putCfg(S.cfg);
+  const puts = catTxs(k, from).map(t => ({ ...t, cat: to }));
+  if (puts.length) store.batch(puts, []);
+  return puts.length;
+}
+function renameCat(k, old, inp) {
+  const name = inp.value.trim().replace(/\s+/g, ' ');
+  if (name === old) return;
+  const err = catNameErr(k, name, old);
+  if (err) { toast(err); inp.value = old; return; }
+  const n = moveCat(k, old, name, false);
+  toast(`"${old}" agora é "${name}"` + (n ? ` (${n} lançamentos)` : '')); render();
+}
+function askDel(title, html) {
+  S.detKey = null; S.detBack = null; S.il = null;
+  $('#detT').textContent = title; $('#detB').innerHTML = html;
+  const d = $('#det'); if (!d.open) d.showModal();
+}
+function askDelCat(k, name) {
+  const n = catTxs(k, name).length, others = catList(k).filter(c => c !== name);
+  askDel('Excluir categoria', `<p>Excluir <b>${esc(name)}</b>?</p>
+    ${n ? `<label>${n === 1 ? 'O lançamento dela vai' : `Os ${n} lançamentos dela vão`} para<select id="delTo">${others.map(c => `<option${c === 'Outros' ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` : '<p class="note">Ela não tem lançamentos.</p><input type="hidden" id="delTo" value="Outros">'}
+    <p class="note">Compras novas que o app reconheceria como "${esc(name)}" também vão para a categoria escolhida.</p>
+    <button class="go" data-act="delcatok" data-k="${k}" data-name="${esc(name)}" style="width:100%;margin-top:12px">Excluir</button>`);
+}
+function doDelCat(k, name, to) {
+  if (!to || to === name || !catList(k).includes(to)) to = resolveCat('Outros', catList(k).filter(c => c !== name));
+  const n = moveCat(k, name, to, true);
+  $('#det').close(); toast(`Categoria "${name}" excluída` + (n ? `; ${n === 1 ? '1 lançamento foi' : n + ' lançamentos foram'} para ${to}` : '')); render();
+}
+function askDelAcct(id) {
+  const a = acct(id); if (!a) return;
+  const n = txArr.filter(t => t.acct === id).length, others = accts().filter(x => x.id !== id);
+  const pref = others.find(x => x.type === a.type) || others[0];
+  askDel('Excluir conta ou cartão', `<p>Excluir <b>${esc(acctLabel(a))}</b>?</p>
+    ${n ? `<label>${n === 1 ? 'O lançamento dela vai' : `Os ${n} lançamentos dela vão`} para<select id="delTo">${others.map(x => `<option value="${esc(x.id)}"${x === pref ? ' selected' : ''}>${esc(acctLabel(x))}</option>`).join('')}</select></label>
+    <p class="note">Se quiser apagar os lançamentos em vez de mover, apague-os antes na lista do mês.</p>` : '<p class="note">Ela não tem lançamentos.</p><input type="hidden" id="delTo" value="">'}
+    <button class="go" data-act="delacctok" data-aid="${esc(id)}" style="width:100%;margin-top:12px">Excluir</button>`);
+}
+function doDelAcct(id, to) {
+  const dest = acct(to);
+  const mine = txArr.filter(t => t.acct === id);
+  if (mine.length && !dest) return;
+  const puts = mine.map(t => { const x = { ...t, acct: dest.id }; if (!t.src || C.isCard(dest) !== C.isCard(acct(id))) x.payDate = C.dueFor(dest, t.date); return x; });
+  for (const t of txArr) if (t.target && t.target.acct === id && t.acct !== id) puts.push({ ...t, target: C.isCard(dest || {}) ? { ...t.target, acct: dest.id } : { kind: '?' } });
+  S.cfg.accounts = accts().filter(a => a.id !== id);
+  if (S.cfg.balances) delete S.cfg.balances[id];
+  store.putCfg(S.cfg);
+  if (puts.length) store.batch(puts, []);
+  if (S.fa === id) S.fa = '';
+  $('#det').close(); toast('Conta excluída' + (mine.length ? `; ${mine.length === 1 ? '1 lançamento foi' : mine.length + ' lançamentos foram'} para ${dest.name}` : '')); render();
+}
+
 function acctForm(a) {
   const card = a.type === 'card';
   return `<form class="card acct" data-acct="${esc(a.id)}" style="margin-bottom:12px">
@@ -721,7 +834,7 @@ function acctForm(a) {
     ${card ? `<div class="two"><label>Dia do fechamento<input name="closeDay" type="number" min="1" max="31" value="${esc(a.closeDay || '')}"></label><label>Dia do vencimento<input name="dueDay" type="number" min="1" max="31" value="${esc(a.dueDay || '')}"></label></div>
     <div class="two"><label>Limite (R$)<input name="limit" inputmode="decimal" value="${a.limit ? esc((+a.limit).toLocaleString('pt-BR')) : ''}"></label><label>Juros do rotativo (% ao mês)<input name="rateRot" inputmode="decimal" value="${a.rateRot ? esc(String(a.rateRot).replace('.', ',')) : ''}"></label></div>
     <label>Juros para parcelar a fatura (% ao mês)<input name="rateParc" inputmode="decimal" value="${a.rateParc ? esc(String(a.rateParc).replace('.', ',')) : ''}" placeholder="se o banco oferecer"></label>` : ''}
-    <div class="tools" style="margin:0"><button type="submit">Salvar</button>${txArr.some(t => t.acct === a.id) ? '' : '<button type="button" data-delacct="' + esc(a.id) + '">Remover</button>'}</div></form>`;
+    <div class="tools" style="margin:0"><button type="submit">Salvar</button>${accts().length > 1 ? '<button type="button" data-delacct="' + esc(a.id) + '">Excluir</button>' : ''}</div></form>`;
 }
 
 /* ---------------- Importação de fatura ---------------- */
@@ -761,7 +874,7 @@ function buildImportItems() {
     }
     else { const k = base + '|' + it.pdate; seen[k] = (seen[k] || 0) + 1; id = 'f_' + C.hash(k + '|' + seen[k]); }
     const existing = S.txs.get(id);
-    let choice = existing && !existing.planned ? choiceOf(existing) : existing && existing.planned ? choiceOf(existing) : guessChoice(it, S.cfg.rules);
+    let choice = existing && !existing.planned ? choiceOf(existing) : existing && existing.planned ? choiceOf(existing) : fixChoice(guessChoice(it, S.cfg.rules));
     // lançamento manual parecido (mesma conta, mesmo vencimento, mesmo valor) = provável duplicado
     // fatura: mesmo vencimento; extrato: até 3 dias de diferença. Cada lançamento manual casa com uma linha só.
     let manual = null;
@@ -787,14 +900,14 @@ function choiceOptions(sel, acctId, incoming) {
   const pp = [...new Set(txArr.filter(t => t.person).map(t => t.person))];
   if (sel && sel.startsWith('t:') && sel !== 't:+' && !pp.includes(sel.slice(2))) pp.unshift(sel.slice(2));
   const opt = (v, l) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`;
-  const ent = `<optgroup label="Entrada (receita)">${CATS_IN.map(c => opt('i:' + c, c)).join('')}</optgroup>`;
+  const ent = `<optgroup label="Entrada (receita)">${catsIn().map(c => opt('i:' + c, c)).join('')}</optgroup>`;
   const skip = `<optgroup label="Não importar">${opt('x:Entre minhas contas', 'Transferência entre minhas contas')}${opt('x:Pagamento de cartão', 'Pagamento de fatura de cartão')}</optgroup>`;
   if (incoming) {
     // dinheiro que entrou: receita, alguém te pagando de volta, estorno de compra ou transferência sua
     return ent + `<optgroup label="Alguém me pagando (não é receita)">${pp.map(p => opt('t:' + p, 'Recebido de ' + p)).join('')}${opt('t:+', 'Outra pessoa…')}</optgroup>`
       + `<optgroup label="Outros">${sel && sel.startsWith('c:') ? opt(sel, 'Estorno de compra (' + sel.slice(2) + ')') : opt('e:', 'Estorno de compra (loja devolveu)')}</optgroup>` + skip;
   }
-  let h = `<optgroup label="Gasto meu">${CATS_OUT.map(c => opt('c:' + c, c)).join('')}</optgroup>`;
+  let h = `<optgroup label="Gasto meu">${catsOut().map(c => opt('c:' + c, c)).join('')}</optgroup>`;
   h += `<optgroup label="Rolagem (pagou dívida)">${accts().filter(a => C.isCard(a) && a.id !== acctId).map(a => opt('r:f:' + a.id, 'Pagou fatura do ' + a.name)).join('')}${opt('r:d', 'Pagou boleto de dívida')}${opt('r:?', 'Rolagem (definir depois)')}</optgroup>`;
   h += `<optgroup label="Gasto de terceiro">${pp.map(p => opt('t:' + p, 'De ' + p)).join('')}${opt('t:+', 'Outra pessoa…')}</optgroup>`;
   return h + ent + skip;
@@ -961,7 +1074,7 @@ function formSync() {
   const t = F.type, a = acct($('#fAcct').value), card = C.isCard(a);
   document.querySelectorAll('#fType button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
   $('#lCat').hidden = !(t === 'out' || t === 'in');
-  if (!$('#lCat').hidden) { const cur = $('#fCat').value; const list = t === 'in' ? CATS_IN : CATS_OUT; fillSelect($('#fCat'), list.map(c => [c, c]), list.includes(cur) ? cur : F.cat && list.includes(F.cat) ? F.cat : list[0]); }
+  if (!$('#lCat').hidden) { const cur = $('#fCat').value; const list = t === 'in' ? catsIn() : catsOut(); fillSelect($('#fCat'), list.map(c => [c, c]), list.includes(cur) ? cur : F.cat && list.includes(F.cat) ? F.cat : list[0]); }
   $('#gRoll').hidden = t !== 'roll';
   $('#lPerson').hidden = !(t === 'third' || t === 'recv');
   $('#gInst').hidden = !(card && (t === 'out' || t === 'third') && !F.editing);
@@ -1018,7 +1131,7 @@ $('#fFile').addEventListener('change', async () => {
   if (!r.amount && !r.desc) { msg.textContent = 'Não consegui ler essa imagem. Tente um print mais nítido ou preencha à mão.'; return; }
   F.type = r.type;
   const learned = r.desc && (S.cfg.rules || {})[mkey(r.desc)];
-  F.cat = learned && learned.startsWith('c:') ? learned.slice(2) : r.cat || F.cat;
+  F.cat = learned && learned.startsWith('c:') ? resolveCat(learned.slice(2)) : r.cat ? resolveCat(r.cat) : F.cat;
   if (r.acct) $('#fAcct').value = r.acct;
   if (r.amount) $('#fVal').value = r.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
   if (r.date) $('#fDate').value = r.date;
@@ -1084,7 +1197,7 @@ $('#form').addEventListener('submit', e => {
 function openImgList(r) {
   const rules = S.cfg.rules || {};
   const cardId = r.acct || (accts().find(C.isCard) || accts()[0]).id;
-  S.il = { acct: cardId, cut: r.cut, items: r.items.map(x => { const l = rules[mkey(x.desc)]; return { ...x, cat: l && l.startsWith('c:') ? l.slice(2) : x.cat || 'Outros', ok: true, touched: false }; }) };
+  S.il = { acct: cardId, cut: r.cut, items: r.items.map(x => { const l = rules[mkey(x.desc)]; return { ...x, cat: resolveCat(l && l.startsWith('c:') ? l.slice(2) : x.cat || 'Outros'), ok: true, touched: false }; }) };
   renderImgList(true);
   const d = $('#det'); if (!d.open) d.showModal();
 }
@@ -1108,7 +1221,7 @@ function renderImgList(first) {
   const body = `<label>Conta ou cartão<select id="ilAcct">${accts().map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select></label>
     <p class="note">Achei ${I.items.length} compras. Confira as datas: "Ontem", "Sábado" etc. foram contadas a partir de hoje.${I.cut ? ` ${I.cut === 1 ? '1 compra cortada no print ficou de fora' : I.cut + ' compras cortadas no print ficaram de fora'}.` : ''}</p>
     ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span class="vl">${fmt(x.amount)}${x.amount < 0 ? ' (estorno)' : ''}${x.dup ? `<br><small>${x.exact ? `Parece já lançada: ${esc(x.dup.desc || 'sem descrição')}` : `Tem uma parecida em ${dBr(x.dup.date)} (${esc(x.dup.desc || 'sem descrição')}), confira`}</small>` : ''}</span></label>
-      <div class="g"><input data-ilt="${i}" value="${esc(x.desc)}" placeholder="Descrição" maxlength="80" aria-label="Descrição" style="grid-column:1/-1"><input type="date" data-ild="${i}" value="${x.date}" aria-label="Data"><select data-ilc="${i}" aria-label="Categoria">${CATS_OUT.map(c => `<option${c === x.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`).join('')}
+      <div class="g"><input data-ilt="${i}" value="${esc(x.desc)}" placeholder="Descrição" maxlength="80" aria-label="Descrição" style="grid-column:1/-1"><input type="date" data-ild="${i}" value="${x.date}" aria-label="Data"><select data-ilc="${i}" aria-label="Categoria">${catsOut().map(c => `<option${c === x.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`).join('')}
     <button class="go" id="ilSave" style="width:100%;margin-top:14px"${n ? '' : ' disabled'}>${n ? `Lançar ${n} ${n === 1 ? 'compra' : 'compras'}` : 'Nenhuma marcada'}</button>`;
   S.detKey = null; S.detBack = null;
   const top = $('.detw').scrollTop;
@@ -1148,7 +1261,7 @@ function route() {
 }
 document.addEventListener('click', e => {
   const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig, !!fg.dataset.back); return; }
-  const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct]');
+  const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel]');
   if (!el) return;
   if (el.dataset.cat) { S.fc = S.fc === el.dataset.cat ? '' : el.dataset.cat; render(); const l = $('#list'); if (l && S.fc) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (el.dataset.id && el.dataset.id.startsWith('proj_')) {
@@ -1167,7 +1280,8 @@ document.addEventListener('click', e => {
   if (el.dataset.edit) { const t = S.txs.get(el.dataset.edit); if (t) openForm(t); return; }
   if (el.dataset.ym) { S.cur = el.dataset.ym; location.hash = '#mes'; return; }
   if (el.dataset.recv) { openForm(null, { type: 'recv', person: el.dataset.recv }); return; }
-  if (el.dataset.delacct) { S.cfg.accounts = accts().filter(a => a.id !== el.dataset.delacct); saveCfg(true); render(); return; }
+  if (el.dataset.delacct) { askDelAcct(el.dataset.delacct); return; }
+  if (el.dataset.catdel) { askDelCat(el.dataset.catdel, el.dataset.name); return; }
   const act = el.dataset.act;
   if (act === 'pdf') $('#pdfIn').click();
   else if (act === 'estornos') { S.ft = 'est'; render(); const l = $('#list'); if (l) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
@@ -1189,6 +1303,9 @@ document.addEventListener('click', e => {
   else if (act === 'cash') { location.hash = '#mais'; setTimeout(() => $('#cashVal') && $('#cashVal').focus(), 50); }
   else if (act === 'savecash') { const v = C.parseVal($('#cashVal').value); S.cfg.cash = isFinite(v) ? { value: v, date: today() } : null; S.cfg.balances = {}; saveCfg(true); toast('Saldo salvo'); render(); }
   else if (act === 'newacct') { S.cfg.accounts = [...accts(), { id: 'a' + Date.now().toString(36), name: 'Novo cartão', type: 'card', closeDay: 30, dueDay: 10, limit: 0 }]; saveCfg(true); render(); }
+  else if (act === 'addcat') addCat(el.dataset.k);
+  else if (act === 'delcatok') doDelCat(el.dataset.k, el.dataset.name, $('#delTo').value);
+  else if (act === 'delacctok') doDelAcct(el.dataset.aid, $('#delTo').value);
   else if (act === 'csvimp') importCsv();
   else if (act === 'csvexp') { const b = new Blob(['﻿' + csvRows()], { type: 'text/csv;charset=utf-8' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'financas-' + today() + '.csv'; document.body.appendChild(a); a.click(); a.remove(); }
   else if (act === 'csvcopy') navigator.clipboard.writeText(csvRows()).then(() => toast('CSV copiado'), () => toast('Não deu para copiar; use Baixar CSV.'));
@@ -1204,6 +1321,7 @@ document.addEventListener('change', e => {
   if (t.id === 'ft') { S.ft = t.value; render(); }
   else if (t.id === 'fc') { S.fc = t.value; render(); }
   else if (t.id === 'fa') { S.fa = t.value; render(); }
+  else if (t.dataset.catren) renameCat(t.dataset.catren, t.dataset.old, t);
   else if (t.dataset.bud) { const v = C.parseVal(t.value); if (v > 0) S.cfg.budgets[t.dataset.bud] = v; else delete S.cfg.budgets[t.dataset.bud]; saveCfg(); render(); }
   else if (t.dataset.loancash) { const v = C.parseVal(t.value); S.loanCash = { ...(S.loanCash || {}), [t.dataset.loancash]: v > 0 ? v : 0 }; render(); }
   else if (t.dataset.pi) { S.imp.items[+t.dataset.pi].on = t.checked; renderImport(); }
@@ -1227,7 +1345,7 @@ document.addEventListener('submit', e => {
 /* ---------------- Início ---------------- */
 // Uma vez só: ajusta categorias antigas do veículo (Transporte, Carro/Moto, Manutenção, Financiamento…).
 let migDone = false;
-function vehCat(txt, fallback) { const c = catFromText(txt); return VEH.includes(c) ? c : fallback; }
+function vehCat(txt, fallback) { const c = catFromText(txt); return vehCats().includes(c) ? c : fallback; }
 const OLD_VEH = { 'Carro/Moto': 'm', 'Manutenção': 'Manutenção do veículo', 'Financiamento do veículo': 'Transporte', 'Documentos e seguro': 'Transporte' };
 function newVehCat(cat, txt, old1) {
   if (cat === 'Carro/Moto') return /FINANC|DETRAN|IPVA|LICENCIAMENTO|SEGURO/i.test(txt) ? 'Transporte' : vehCat(txt, 'Manutenção do veículo');
