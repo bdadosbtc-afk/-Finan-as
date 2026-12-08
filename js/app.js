@@ -29,6 +29,14 @@ const CAT_GROUPS = { 'Alimentação': ['Mercado', 'Restaurantes'] };
 const VEH = ['Combustível', 'Manutenção do veículo'];
 const catIn = (t, fc) => !fc || (CAT_GROUPS[fc] ? CAT_GROUPS[fc].includes(catOf(t)) : catOf(t) === fc);
 const TYPE_LABEL = { out: 'Despesa', in: 'Receita', roll: 'Rolagem', third: 'Gasto de outra pessoa', recv: 'Outra pessoa me pagou', pay: 'Adiantamento de fatura' };
+// Nome da conta com o tipo ao lado, para não confundir cartão com conta do mesmo banco.
+const ACCT_KIND = { card: 'cartão de crédito', bank: 'conta (débito/Pix)', voucher: 'vale', meal: 'vale', cash: 'dinheiro' };
+function acctLabel(a) {
+  const n = a.name || '', k = ACCT_KIND[a.type] || '';
+  const plain = x => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const bank = a.bank && !plain(n).includes(plain(a.bank)) ? ' ' + a.bank : '';
+  return k && k.toLowerCase() !== n.toLowerCase() ? `${n}${bank} · ${k}` : n + bank;
+}
 const DEFAULT_ACCTS = [
   { id: 'itau', name: 'Itaú', type: 'card', closeDay: 30, dueDay: 7, limit: 13670, rateRot: 16.52, rateParc: null },
   { id: 'nubank', name: 'Nubank', type: 'card', closeDay: 30, dueDay: 7, limit: 2300, rateRot: 16.1, rateParc: 12.46 },
@@ -821,7 +829,7 @@ function renderImport() {
   const rolls = items.filter(i => i.choice.startsWith('r:')), dups = items.filter(i => i.dup).length;
   const fut = new Set(items.filter(i => i.inst && i.inst[0] < i.inst[1] && !i.cancelled).flatMap(i => Array.from({ length: i.inst[1] - i.inst[0] }, (_, j) => i.g + '_' + (i.inst[0] + j + 1))).filter(k => !items.some(o => o.inst && o.g + '_' + o.inst[0] === k))).size;
   $('#main').innerHTML = `<div class="card" style="margin-bottom:16px">
-      <label>${I.f.statement ? 'Conta deste extrato' : 'Cartão desta fatura'}<select id="impAcct"><option value="">Escolha…</option>${accts().filter(a => I.f.acctType ? a.type === I.f.acctType : C.isCard(a)).map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="+">${I.f.statement ? 'Nova conta' : 'Novo cartão'}: ${esc(I.f.bank)}</option></select></label>
+      <label>${I.f.statement ? 'Conta deste extrato' : 'Cartão desta fatura'}<select id="impAcct"><option value="">Escolha…</option>${accts().filter(a => I.f.acctType ? a.type === I.f.acctType : C.isCard(a)).map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}<option value="+">${I.f.statement ? 'Nova conta' : 'Novo cartão'}: ${esc(I.f.bank)}</option></select></label>
       <p class="note" style="margin-bottom:0">${items.length} lançamentos. ${ok}${I.f.prepaid ? `<br>Você adiantou ${fmt(I.f.prepaid.amount)} desta fatura em ${dBr(I.f.prepaid.date)}; o app desconta do valor a pagar${I.f.toPay ? ` (${fmt(I.f.toPay)})` : ''}.` : ''}${xs ? `<br>${xs} ficaram desmarcados por serem transferência entre suas contas ou pagamento de fatura (o cartão já conta esses gastos).` : ''}${I.f.balance ? `<br>Saldo em conta em ${dBr(I.f.balance.date)}: ${fmt(I.f.balance.value)}. Vai ser usado nos alertas.` : ''}${rolls.length ? `<br>${rolls.length} parecem rolagem (Pix no cartão), em laranja: diga o que cada um pagou.` : ''}${dups ? `<br>${dups} já ${dups > 1 ? 'estavam lançados e ficaram' : 'estava lançado e ficou'} desmarcado${dups > 1 ? 's' : ''}.` : ''}${fut ? `<br>As compras parceladas vão gerar ${fut} parcela${fut > 1 ? 's' : ''} prevista${fut > 1 ? 's' : ''} nas próximas faturas.` : ''}</p></div>
     <div class="scroll imp"><table><thead><tr><th></th><th>Lançamento e o que é</th><th class="num">Valor</th></tr></thead><tbody>
     ${items.map((it, i) => `<tr class="${it.choice.startsWith('r:') ? 'r' : ''}${it.dup || it.choice.startsWith('x:') ? ' dup' : ''}"><td><input type="checkbox" data-pi="${i}"${it.on ? ' checked' : ''} aria-label="Importar"></td><td><span class="note">${dBr(it.pdate)}</span> ${esc(it.desc)}${it.inst ? ` <span class="tag">${it.inst[0]}/${it.inst[1]}</span>` : ''}${it.dup ? ' <span class="tag">já lançado</span>' : ''}
@@ -974,7 +982,7 @@ function formSync() {
 function openForm(t, preset = {}) {
   F = { type: t ? t.type : preset.type || 'out', editing: t || null, cat: t ? t.cat : preset.cat };
   $('#fTitle').textContent = t ? 'Editar lançamento' : 'Novo lançamento';
-  fillSelect($('#fAcct'), accts().map(a => [a.id, a.name]), t ? t.acct : preset.acct || (accts().find(a => a.type === 'bank') || accts()[0]).id);
+  fillSelect($('#fAcct'), accts().map(a => [a.id, acctLabel(a)]), t ? t.acct : preset.acct || (accts().find(a => a.type === 'bank') || accts()[0]).id);
   fillSelect($('#fTarget'), [...accts().filter(C.isCard).map(a => ['f:' + a.id, 'Fatura do ' + a.name]), ['d', 'Boleto de dívida'], ['?', 'Definir depois']],
     t && t.target ? (t.target.kind === 'fatura' ? 'f:' + t.target.acct : t.target.kind === 'divida' ? 'd' : '?') : 'f:' + ((accts().find(C.isCard) || {}).id || ''));
   fillSelect($('#fInst'), Array.from({ length: 24 }, (_, i) => [String(i + 1), i ? (i + 1) + 'x' : 'À vista']), '1');
@@ -1097,7 +1105,7 @@ function renderImgList(first) {
   // mesma data = quase certeza de repetida (vem desmarcada); 1 a 3 dias = só um aviso (vem marcada)
   I.items.forEach((x, i) => { const m = dups.get(i); x.dup = m ? m.t : null; x.exact = !!(m && m.exact); if (!x.touched) x.ok = !x.exact; });
   const n = I.items.filter(x => x.ok).length;
-  const body = `<label>Conta ou cartão<select id="ilAcct">${accts().map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+  const body = `<label>Conta ou cartão<select id="ilAcct">${accts().map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select></label>
     <p class="note">Achei ${I.items.length} compras. Confira as datas: "Ontem", "Sábado" etc. foram contadas a partir de hoje.${I.cut ? ` ${I.cut === 1 ? '1 compra cortada no print ficou de fora' : I.cut + ' compras cortadas no print ficaram de fora'}.` : ''}</p>
     ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span class="vl">${fmt(x.amount)}${x.amount < 0 ? ' (estorno)' : ''}${x.dup ? `<br><small>${x.exact ? `Parece já lançada: ${esc(x.dup.desc || 'sem descrição')}` : `Tem uma parecida em ${dBr(x.dup.date)} (${esc(x.dup.desc || 'sem descrição')}), confira`}</small>` : ''}</span></label>
       <div class="g"><input data-ilt="${i}" value="${esc(x.desc)}" placeholder="Descrição" maxlength="80" aria-label="Descrição" style="grid-column:1/-1"><input type="date" data-ild="${i}" value="${x.date}" aria-label="Data"><select data-ilc="${i}" aria-label="Categoria">${CATS_OUT.map(c => `<option${c === x.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`).join('')}
