@@ -75,7 +75,7 @@ function normCfg(c) {
     accounts: Array.isArray(c && c.accounts) && c.accounts.length ? c.accounts : DEFAULT_ACCTS,
     budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {}, loans: (c && c.loans) || [], migVeic: !!(c && c.migVeic), migVeic3: !!(c && c.migVeic3),
     ...(c && Array.isArray(c.catsOut) && c.catsOut.length ? { catsOut: c.catsOut } : {}), ...(c && Array.isArray(c.catsIn) && c.catsIn.length ? { catsIn: c.catsIn } : {}),
-    ...(c && c.groups ? { groups: c.groups } : {}), ...(c && c.catMap ? { catMap: c.catMap } : {}), ...(c && c.impSkip ? { impSkip: c.impSkip } : {}),
+    ...(c && c.groups ? { groups: c.groups } : {}), ...(c && c.catMap ? { catMap: c.catMap } : {}), ...(c && c.impSkip ? { impSkip: c.impSkip } : {}), ...(c && Array.isArray(c.mesOrder) ? { mesOrder: c.mesOrder } : {}), ...(c && Array.isArray(c.mesHide) ? { mesHide: c.mesHide } : {}),
   };
 }
 
@@ -560,11 +560,10 @@ function renderMes() {
         return `<div class="row${over ? ' over' : ''}${S.fc === n ? ' sel' : ''}"><button class="link" data-cat="${esc(n)}">${esc(n)}</button><span class="vl">${b ? `${fmt(v)} de ${fmt(b)}` : fmt(v)}</span><div class="mt"><i style="width:${w.toFixed(1)}%"></i></div>${extra}<div class="bd">Limite <input data-bud="${esc(n)}" inputmode="decimal" placeholder="sem limite" value="${b ? esc(b.toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" aria-label="Limite de ${esc(n)}"><span>${b ? (over ? 'passou ' + fmt(v - b) : 'restam ' + fmt(b - v)) : ''}</span></div></div>`; }
     const inGrp = new Set(Object.values(catGroups()).flat());
     const fix = pendingFixed(ym);
-    $('#main').innerHTML = `${alertsHtml()}
-      ${calHtml(list, ym)}
-      ${acctSpendHtml(list)}
-      ${filterBar()}
-      <div class="grid"><section><h2>Gastos por categoria${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
+    const B = {
+      cal: () => calHtml(list, ym),
+      acct: () => acctSpendHtml(list),
+      cat: () => `<section>${filterBar()}<h2>Gastos por categoria${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
       <p class="note" style="margin-top:-6px">Toque no nome da categoria para ver só os lançamentos dela. Limite mensal é opcional; se passar, a barra fica vermelha.</p>
       ${(() => {
         const rows = Object.entries(catGroups()).map(([k, v]) => ({ n: k, v: v.reduce((a, c) => a + (g[c] || 0), 0), grp: v }))
@@ -573,8 +572,8 @@ function renderMes() {
         return html || '<div class="empty">Seus gastos do mês aparecem aqui por categoria.</div>';
       })()}
       ${(() => { const th = thL, v = thV; return v ? `<div class="row${S.fc === 'Gastos de terceiros' ? ' sel' : ''}"><button class="link" data-cat="Gastos de terceiros">Gastos de terceiros</button><span class="vl">${fmt(v)}</span>${bar(v).replace('<i ', '<i class="th" ')}<div class="bd"><span>No seu cartão, mas não entra nos seus gastos (${[...new Set(th.map(t => t.person).filter(Boolean))].map(esc).join(', ') || 'sem nome'})</span></div></div>` : ''; })()}
-      </section>
-      <section><h2>Resumo</h2>
+      </section>`,
+      res: () => `<section><h2>Resumo</h2>
         ${detLink('Receitas', s.inc, 'pos', 'c-inc')}
         ${(() => { const ls = list.filter(t => !S.fa || t.acct === S.fa); const est = C.r2(-ls.filter(t => t.type === 'out' && t.amount < 0).reduce((x, t) => x + t.amount, 0)); const gross = C.r2(ls.filter(t => t.type === 'out' && t.amount > 0).reduce((x, t) => x + t.amount, 0));
           return est ? detLink('Compras e contas', gross, 'neg', 'r-gross') + detLink('− Estornos (dinheiro devolvido)', est, 'pos', 'r-est') + detLink('<b>= Meus gastos</b>', C.r2(gross - est), 'neg', 'r-exp') : detLink('<b>Meus gastos</b>', gross, 'neg', 'r-exp'); })()}
@@ -584,11 +583,13 @@ function renderMes() {
         ${detLink('Recebido de terceiros', s.recv, '', 'r-recv')}
         <p class="note">Quer saber quanto sai da conta e quando? Toque em <b>Por pagamento</b> lá em cima.</p>
         <div class="tools"><button data-act="pdf">Importar fatura (PDF)</button></div>
-      </section></div>
-      <section><h2>Lançamentos de ${mn}</h2>
+      </section>`,
+      list: () => `<section><h2>Lançamentos de ${mn}</h2>
       ${fix.length ? `<div class="fixbar"><span>${fix.length} fixo${fix.length > 1 ? 's' : ''} de ${mName(C.addMonths(ym, -1))} ainda não lançado${fix.length > 1 ? 's' : ''} neste mês (${esc(fix.slice(0, 3).map(t => t.desc || t.cat).join(', '))}${fix.length > 3 ? '…' : ''}).</span><button data-act="fixed">Lançar fixos</button></div>` : ''}
       ${filterTools()}
-      <div id="list">${listHtml(list, 'date')}</div></section>`;
+      <div id="list">${listHtml(list, 'date')}</div></section>`
+    };
+    $('#main').innerHTML = alertsHtml() + mesBlocks(B);
     chart(() => daily($('#chart'), list, ym));
   } else {
     const c = C.cashMonth(txFor(ym), accts(), ym);
@@ -617,6 +618,34 @@ function filterCal(list) { return list.filter(t => (!S.fa || t.acct === S.fa) &&
 const oldInst = t => t.inst && t.inst.n > 1 && !(t.pdate && t.pdate === t.date);
 const kfmt = v => { const a = Math.abs(v); return (v < 0 ? '−' : '') + (a >= 1000 ? (a / 1000).toFixed(a >= 10000 ? 0 : 1).replace('.', ',') + 'k' : Math.round(a)); };
 // Gastos do mês por cartão/conta; tocar filtra o mês (categorias, resumo e lista) por ela.
+// Ordem das partes da aba Mês (editável em Mais); categoria e resumo lado a lado no computador quando seguidos.
+const MES_BLOCKS = [['cal', 'Calendário de gastos'], ['acct', 'Gastos por cartão e conta'], ['cat', 'Gastos por categoria'], ['res', 'Resumo'], ['list', 'Lançamentos do mês']];
+function mesOrder() {
+  const keys = MES_BLOCKS.map(b => b[0]), o = ((S.cfg && S.cfg.mesOrder) || []).filter(k => keys.includes(k));
+  return [...o, ...keys.filter(k => !o.includes(k))];
+}
+const mesHidden = () => (S.cfg && S.cfg.mesHide) || [];
+function mesBlocks(B) {
+  const ord = mesOrder().filter(k => !mesHidden().includes(k)), out = [];
+  for (let i = 0; i < ord.length; i++) {
+    const k = ord[i], n = ord[i + 1];
+    if ((k === 'cat' && n === 'res') || (k === 'res' && n === 'cat')) { out.push(`<div class="grid">${B[k]()}${B[n]()}</div>`); i++; }
+    else out.push(B[k]());
+  }
+  return out.join('');
+}
+function mesOrderHtml() {
+  const ord = mesOrder(), hid = mesHidden(), name = Object.fromEntries(MES_BLOCKS);
+  return `<h2 style="margin-top:28px">Ordem da aba Mês</h2>
+    <p class="note">Use as setas para mudar a ordem. Desmarque para esconder uma parte.</p>
+    ${ord.map((k, i) => `<div class="catr ordr"><label class="chk"><input type="checkbox" data-mshow="${k}"${hid.includes(k) ? '' : ' checked'}> ${esc(name[k])}</label><button type="button" data-act="mup" data-k="${k}" aria-label="Subir"${i ? '' : ' disabled'}>↑</button><button type="button" data-act="mdown" data-k="${k}" aria-label="Descer"${i < ord.length - 1 ? '' : ' disabled'}>↓</button></div>`).join('')}
+    <div class="tools"><button data-act="mreset">Voltar ao padrão</button></div>`;
+}
+function moveMes(k, d) {
+  const o = mesOrder(), i = o.indexOf(k), j = i + d;
+  if (i < 0 || j < 0 || j >= o.length) return;
+  [o[i], o[j]] = [o[j], o[i]]; S.cfg.mesOrder = o; store.putCfg(S.cfg); render();
+}
 function acctSpendHtml(list) {
   const by = {};
   for (const t of list) {
@@ -778,6 +807,7 @@ function renderMais() {
     ${accts().map(a => acctForm(a)).join('')}
     <div class="tools"><button data-act="newacct">Adicionar conta ou cartão</button></div>
     ${catsHtml()}
+    ${mesOrderHtml()}
   </section><section>
     <h2>Saldo em conta hoje</h2>
     <p class="note">Soma de todas as contas. Usado no alerta de faturas. É preenchido sozinho quando você importa extrato${Object.keys(S.cfg.balances || {}).length ? ` (${Object.entries(S.cfg.balances).map(([k, b]) => esc((acct(k) || {}).name || k) + ' ' + fmt(b.value) + ' em ' + dBr(b.date)).join(' · ')})` : ''}.</p>
@@ -1376,6 +1406,9 @@ document.addEventListener('click', e => {
   else if (act === 'cash') { location.hash = '#mais'; setTimeout(() => $('#cashVal') && $('#cashVal').focus(), 50); }
   else if (act === 'savecash') { const v = C.parseVal($('#cashVal').value); S.cfg.cash = isFinite(v) ? { value: v, date: today() } : null; S.cfg.balances = {}; saveCfg(true); toast('Saldo salvo'); render(); }
   else if (act === 'newacct') { S.cfg.accounts = [...accts(), { id: 'a' + Date.now().toString(36), name: 'Novo cartão', type: 'card', closeDay: 30, dueDay: 10, limit: 0 }]; saveCfg(true); render(); }
+  else if (act === 'mup') moveMes(el.dataset.k, -1);
+  else if (act === 'mdown') moveMes(el.dataset.k, 1);
+  else if (act === 'mreset') { delete S.cfg.mesOrder; delete S.cfg.mesHide; store.putCfg(S.cfg); toast('Ordem padrão'); render(); }
   else if (act === 'impskip') { S.cfg.impSkip = { ...(S.cfg.impSkip || {}), [el.dataset.aid]: el.dataset.due }; store.putCfg(S.cfg); toast('Lembrete dispensado até a próxima fatura'); render(); }
   else if (act === 'histmore') { S.hn = (S.hn || 0) + 1; render(); }
   else if (act === 'addcat') addCat(el.dataset.k);
@@ -1396,6 +1429,7 @@ document.addEventListener('change', e => {
   if (t.id === 'ft') { S.ft = t.value; render(); }
   else if (t.id === 'fc') { S.fc = t.value; render(); }
   else if (t.id === 'fa') { S.fa = t.value; render(); }
+  else if (t.dataset.mshow) { const h = new Set(mesHidden()); if (t.checked) h.delete(t.dataset.mshow); else h.add(t.dataset.mshow); S.cfg.mesHide = [...h]; store.putCfg(S.cfg); render(); }
   else if (t.dataset.catren) renameCat(t.dataset.catren, t.dataset.old, t);
   else if (t.dataset.bud) { const v = C.parseVal(t.value); if (v > 0) S.cfg.budgets[t.dataset.bud] = v; else delete S.cfg.budgets[t.dataset.bud]; saveCfg(); render(); }
   else if (t.dataset.loancash) { const v = C.parseVal(t.value); S.loanCash = { ...(S.loanCash || {}), [t.dataset.loancash]: v > 0 ? v : 0 }; render(); }
