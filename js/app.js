@@ -798,6 +798,7 @@ function renderMais() {
     <p class="note"><b>iPhone:</b> no Safari, toque em Compartilhar → Adicionar à Tela de Início. <b>Android:</b> no Chrome, menu ⋮ → Instalar app.</p>
     <h2 style="margin-top:28px">Conta</h2>
     <div class="tools"><button data-act="logout">Sair</button></div>
+    <p class="note" id="appVer" style="margin-top:20px">${S.swv ? 'Versão ' + S.swv : ''}</p>
   </section></div>`;
 }
 /* ---------------- Categorias e contas: editar, excluir ---------------- */
@@ -1484,4 +1485,15 @@ store.start(u => {
 }, loginError).catch(e => { console.error(e); $('#login').hidden = false; $('#loginMsg').textContent = 'Não consegui carregar o app. Verifique a internet.'; });
 $('#loginBtn').addEventListener('click', () => { $('#loginMsg').textContent = 'Abrindo o Google…'; store.login().catch(loginError); });
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  // Versão nova publicada: o app procura ao abrir/voltar e recarrega sozinho quando ela chega.
+  const hadCtrl = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtrl && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    reg.update().catch(() => { });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => { }); });
+  }).catch(() => { });
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.version) { S.swv = e.data.version.replace(/\D+/g, ''); const el = $('#appVer'); if (el) el.textContent = 'Versão ' + S.swv; } });
+  navigator.serviceWorker.ready.then(r => r.active && r.active.postMessage('version')).catch(() => { });
+}
