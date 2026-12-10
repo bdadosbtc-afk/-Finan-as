@@ -1298,7 +1298,7 @@ $('#form').addEventListener('submit', e => {
 function openImgList(r) {
   const rules = S.cfg.rules || {};
   const cardId = r.acct || (accts().find(C.isCard) || accts()[0]).id;
-  S.il = { acct: cardId, cut: r.cut, items: r.items.map(x => { const l = rules[mkey(x.desc)]; return { ...x, cat: resolveCat(l && l.startsWith('c:') ? l.slice(2) : x.cat || 'Outros'), ok: true, touched: false }; }) };
+  S.il = { acct: cardId, cut: r.cut, paid: r.paid || 0, items: r.items.map(x => { const l = rules[mkey(x.desc)]; return { ...x, cat: resolveCat(l && l.startsWith('c:') ? l.slice(2) : x.cat || 'Outros'), ok: true, touched: false }; }) };
   renderImgList(true);
   const d = $('#det'); if (!d.open) d.showModal();
 }
@@ -1320,7 +1320,7 @@ function renderImgList(first) {
   I.items.forEach((x, i) => { const m = dups.get(i); x.dup = m ? m.t : null; x.exact = !!(m && m.exact); if (!x.touched) x.ok = !x.exact; });
   const n = I.items.filter(x => x.ok).length;
   const body = `<label>Conta ou cartão<select id="ilAcct">${accts().map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select></label>
-    <p class="note">Achei ${I.items.length} compras. Confira as datas: "Ontem", "Sábado" etc. foram contadas a partir de hoje.${I.cut ? ` ${I.cut === 1 ? '1 compra cortada no print ficou de fora' : I.cut + ' compras cortadas no print ficaram de fora'}.` : ''}</p>
+    <p class="note">Achei ${I.items.length} compras. Confira as datas: "Ontem", "Sábado" etc. foram contadas a partir de hoje.${I.cut ? ` ${I.cut === 1 ? '1 compra cortada no print ficou de fora' : I.cut + ' compras cortadas no print ficaram de fora'}.` : ''}${I.paid ? ` ${I.paid === 1 ? '1 pagamento de fatura foi ignorado' : I.paid + ' pagamentos de fatura foram ignorados'} (não é gasto).` : ''}</p>
     ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span class="vl">${fmt(x.amount)}${x.amount < 0 ? ' (estorno)' : ''}${x.dup ? `<br><small>${x.exact ? `Parece já lançada: ${esc(x.dup.desc || 'sem descrição')}` : `Tem uma parecida em ${dBr(x.dup.date)} (${esc(x.dup.desc || 'sem descrição')}), confira`}</small>` : ''}</span></label>
       <div class="g"><input data-ilt="${i}" value="${esc(x.desc)}" placeholder="Descrição" maxlength="80" aria-label="Descrição" style="grid-column:1/-1"><input type="date" data-ild="${i}" value="${x.date}" aria-label="Data"><select data-ilc="${i}" aria-label="Categoria">${catsOut().map(c => `<option${c === x.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`).join('')}
     <button class="go" id="ilSave" style="width:100%;margin-top:14px"${n ? '' : ' disabled'}>${n ? `Lançar ${n} ${n === 1 ? 'compra' : 'compras'}` : 'Nenhuma marcada'}</button>`;

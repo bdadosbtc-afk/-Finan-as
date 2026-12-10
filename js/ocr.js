@@ -117,29 +117,50 @@ function lineDate(l, today) {
   return null;
 }
 
-const NOTITEM = /limite|saldo|dispon[ií]vel|total|fatura atual|fatura fechada|pagamento m[ií]nimo|valor m[ií]nimo/i;
 // Print com várias compras (histórico da Carteira, extrato do app do banco, várias notificações).
+// Data no começo da linha, como na fatura do app do banco: "10 DEZ Loja R$ 10,00", "09/12 Loja…"
+const MON = 'jan fev mar abr mai jun jul ago set out nov dez'.split(' ');
+function leadDate(s, today) {
+  const t = new Date(today + 'T12:00:00');
+  const fit = (mo, d, y) => { let x = new Date(y || t.getFullYear(), mo, d, 12); if (!y && x - t > 864e5 * 2) x = new Date(t.getFullYear() - 1, mo, d, 12); return x.getMonth() === mo ? iso(x) : null; };
+  let m = norm(s).match(/^\s*(\d{1,2})\s?["'”.]?\s*(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*\.?["'”]?(?:\s+(\d{4}))?\s*[—–-]?\s*/);
+  if (m && +m[1] >= 1 && +m[1] <= 31) return { date: fit(MON.indexOf(m[2]), +m[1], m[3] ? +m[3] : 0), len: m[0].length };
+  m = s.match(/^\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*[—–-]?\s+/);
+  if (m && +m[2] >= 1 && +m[2] <= 12) { const y = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : 0; return { date: fit(+m[2] - 1, +m[1], y), len: m[0].length }; }
+  return null;
+}
+
+const NOTITEM = /limite|saldo|dispon[ií]vel|total|fatura atual|fatura fechada|\bfatura\b|pagamento m[ií]nimo|valor m[ií]nimo|vencimento|fechamento/i;
+const PAYMENT = /pagamento (recebido|efetuado|realizado|da fatura)|pagto fatura|pag fatura/i;
+// Print com várias compras (histórico da Carteira, fatura no app do banco, várias notificações).
 function parseList(lines, ctx) {
-  const items = []; let pending = null, cut = 0;
+  const items = []; let pending = null, paid = 0;
   const used = new Set();
   lines.forEach((l, i) => {
     const m = l.match(MONEY);
     if (m) {
-      const before = l.slice(0, m.index).replace(/[+\-–]\s*$/, '');
+      let before = l.slice(0, m.index).replace(/[+\-–—]\s*$/, '');
+      const ld = leadDate(before, ctx.today);
+      if (ld) before = before.slice(ld.len);
+      if (PAYMENT.test(before)) { paid++; pending = null; return; }
       let desc = cleanDesc(before);
-      if (!desc && i > 0 && !used.has(i - 1) && !lineDate(lines[i - 1], ctx.today) && !MONEY.test(lines[i - 1])) desc = cleanDesc(lines[i - 1]);
+      if (!desc && !ld && i > 0 && !used.has(i - 1) && !lineDate(lines[i - 1], ctx.today) && !MONEY.test(lines[i - 1])) desc = cleanDesc(lines[i - 1]);
       const ref = /\+\s*R|estorno|reembolso|devolu|cancelad/i.test(l);
-      if (NOTITEM.test(before)) return;
-      pending = { desc, amount: r2(val(m[1]) * (ref ? -1 : 1)), date: null, cat: null, line: i };
+      if (NOTITEM.test(before) || (!ld && i > 0 && NOTITEM.test(lines[i - 1]) && !desc)) { pending = null; return; }
+      pending = { desc, amount: r2(val(m[1]) * (ref ? -1 : 1)), date: ld ? ld.date : null, cat: null, line: i };
+      const p = l.match(/parcela\s*(\d{1,2})\s*\/\s*(\d{1,2})/i);
+      if (p) pending.parc = `${p[1]}/${p[2]}`;
       items.push(pending); used.add(i);
       return;
     }
     if (pending && !pending.date) { const d = lineDate(l, ctx.today); if (d) { pending.date = d; used.add(i); } }
   });
+  // sem data: só conta como "cortada" se estiver no fim do print
+  let lastDated = -1; items.forEach((x, k) => { if (x.date) lastDated = k; });
+  const cut = items.filter((x, k) => !x.date && k > lastDated).length;
   const out = items.filter(x => x.date && x.amount);
-  cut = items.length - out.length;
   for (const x of out) x.cat = x.amount > 0 ? catFromText(x.desc) : null;
-  return { items: out, cut };
+  return { items: out, cut, paid };
 }
 
 // text: o que o leitor achou; ctx: { today, accounts }
@@ -149,7 +170,7 @@ export function parseImageText(text, ctx) {
   const s = lines.join(' ');
   if (!RECEIPT.test(s) && lines.filter(l => MONEY.test(l)).length >= 2) {
     const L = parseList(lines, ctx);
-    if (L.items.length >= 2) return { kind: 'lista', items: L.items, cut: L.cut, acct: guessAcct(s, ctx.accounts || [], 'out') };
+    if (L.items.length >= 2) return { kind: 'lista', items: L.items, cut: L.cut, paid: L.paid, acct: guessAcct(s, ctx.accounts || [], 'out') };
   }
   const out = { kind: RECEIPT.test(s) ? 'nota' : 'aviso', type: 'out', amount: null, date: null, desc: '', cat: null, acct: null, inst: 1 };
 
