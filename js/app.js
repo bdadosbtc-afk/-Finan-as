@@ -75,7 +75,7 @@ function normCfg(c) {
     accounts: Array.isArray(c && c.accounts) && c.accounts.length ? c.accounts : DEFAULT_ACCTS,
     budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {}, loans: (c && c.loans) || [], migVeic: !!(c && c.migVeic), migVeic3: !!(c && c.migVeic3),
     ...(c && Array.isArray(c.catsOut) && c.catsOut.length ? { catsOut: c.catsOut } : {}), ...(c && Array.isArray(c.catsIn) && c.catsIn.length ? { catsIn: c.catsIn } : {}),
-    ...(c && c.groups ? { groups: c.groups } : {}), ...(c && c.catMap ? { catMap: c.catMap } : {}),
+    ...(c && c.groups ? { groups: c.groups } : {}), ...(c && c.catMap ? { catMap: c.catMap } : {}), ...(c && c.impSkip ? { impSkip: c.impSkip } : {}),
   };
 }
 
@@ -251,7 +251,25 @@ function daily(svg, list, ym) {
 }
 
 /* ---------------- Alertas ---------------- */
+// Lembrete: a fatura do cartão já fechou e ainda não foi importada.
+function importReminders() {
+  const td = today(), out = [], skip = S.cfg.impSkip || {};
+  const recent = C.addDays(td, -120);
+  for (const a of accts().filter(x => x.type === 'card')) {
+    if (!txArr.some(t => t.acct === a.id && t.date >= recent)) continue;
+    const cd = a.closeDay || 30, c1 = C.dayIn(td.slice(0, 7), cd);
+    const close = td > c1 ? c1 : C.dayIn(C.addMonths(td.slice(0, 7), -1), cd);
+    const due = C.dueFor(a, close);
+    if (skip[a.id] === due) continue;
+    const near = d => d && Math.abs(new Date(d) - new Date(due)) <= 6 * 864e5;
+    if (txArr.some(t => t.acct === a.id && t.src && near(t.payDate))) continue;
+    out.push({ a, close, due });
+  }
+  return out;
+}
 function alertsHtml(only) {
+  const h0 = (!only || only.includes('imp')) ? importReminders().map(r => `<div class="alert info"><b class="t">Importe a fatura de ${mName(r.due.slice(0, 7))} do ${esc(r.a.name)}</b><span class="note">Fechou em ${dBr(r.close)} e vence ${dBr(r.due)}. Importando o PDF, os valores ficam certinhos e o app avisa o que já foi lançado.</span>
+    <div class="tools" style="margin:8px 0 0"><button class="go" data-act="pdf">Importar fatura (PDF)</button><button data-act="impskip" data-aid="${esc(r.a.id)}" data-due="${r.due}">Agora não</button></div></div>`) : [];
   const al = C.alerts(txArr, accts(), S.cfg, today());
   const rs = C.rollStats(txArr, today().slice(0, 7));
   const opts = C.payOptions(accts(), rs.feeRate);
@@ -273,7 +291,7 @@ function alertsHtml(only) {
       h.push(`<div class="alert warn"><b class="t">${esc(a.person)}: ${fmt(a.amount)} na fatura de ${dBr(a.due)}</b><span class="note">Ainda te deve ${fmt(a.owes)} no total. <button class="link" data-recv="${esc(a.person)}">Registrar recebimento</button></span></div>`);
     }
   }
-  return h.join('');
+  return h0.join('') + h.join('');
 }
 
 /* ---------------- Detalhe dos quadros ---------------- */
@@ -582,7 +600,7 @@ function renderMes() {
         <div class="fg" data-fig="k-net" role="button" tabindex="0"><span>${c.net >= 0 ? 'Sobra' : 'Falta'}</span><div class="big">${fmt(Math.abs(c.net))}</div><small>entra − sai</small></div>
         <div class="fg" data-fig="k-fat" role="button" tabindex="0"><span>Faturas</span><div class="big">${fmt(c.outFat)}</div><small>${c.faturas.length} vencendo no mês</small></div>
       </div>`;
-    $('#main').innerHTML = `${alertsHtml(['bills'])}${filterBar()}
+    $('#main').innerHTML = `${alertsHtml(['bills', 'imp'])}${filterBar()}
       <div class="grid"><section><h2>Faturas que vencem em ${mn}</h2>
       ${c.faturas.length ? c.faturas.map(f => `<div class="card" style="margin-bottom:12px"><div class="row" style="border:0;padding-top:0"><b>${esc(f.name)} · vence ${dBr(f.due)}</b><span class="vl neg"><b>${fmt(f.cash)}</b></span></div>
         <div class="note">Total da fatura ${fmt(f.total)}${f.rolled > 0 ? ` · ${fmt(f.rolled)} já pagos com rolagem` : ''}${f.paid > 0 ? ` · ${fmt(f.paid)} adiantados` : ''}${f.third > 0 ? ` · ${fmt(f.third)} são de terceiros` : ''}${f.planned > 0 ? ` · ${fmt(f.planned)} em parcelas previstas` : ''}</div></div>`).join('') : '<div class="empty">Nenhuma fatura vence neste mês.</div>'}
@@ -1357,6 +1375,7 @@ document.addEventListener('click', e => {
   else if (act === 'cash') { location.hash = '#mais'; setTimeout(() => $('#cashVal') && $('#cashVal').focus(), 50); }
   else if (act === 'savecash') { const v = C.parseVal($('#cashVal').value); S.cfg.cash = isFinite(v) ? { value: v, date: today() } : null; S.cfg.balances = {}; saveCfg(true); toast('Saldo salvo'); render(); }
   else if (act === 'newacct') { S.cfg.accounts = [...accts(), { id: 'a' + Date.now().toString(36), name: 'Novo cartão', type: 'card', closeDay: 30, dueDay: 10, limit: 0 }]; saveCfg(true); render(); }
+  else if (act === 'impskip') { S.cfg.impSkip = { ...(S.cfg.impSkip || {}), [el.dataset.aid]: el.dataset.due }; store.putCfg(S.cfg); toast('Lembrete dispensado até a próxima fatura'); render(); }
   else if (act === 'histmore') { S.hn = (S.hn || 0) + 1; render(); }
   else if (act === 'addcat') addCat(el.dataset.k);
   else if (act === 'delcatok') doDelCat(el.dataset.k, el.dataset.name, $('#delTo').value);
