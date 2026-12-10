@@ -163,13 +163,50 @@ function parseList(lines, ctx) {
   return { items: out, cut, paid };
 }
 
+// Fatura com a data como cabeçalho do grupo ("Quinta, 10 de dez") e a loja embaixo do valor (app do Inter).
+const HEAD_RE = /^(domingo|segunda|terca|quarta|quinta|sexta|sabado)[a-z-]*,?\s+(\d{1,2}) de (jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)/;
+const isHead = l => HEAD_RE.test(norm(l).replace(/[^a-z0-9, -]/g, ' ').trim());
+const BANKCAT = { vestuario: 'Compras', compras: 'Compras', restaurantes: 'Restaurantes', restaurante: 'Restaurantes', supermercado: 'Mercado', mercado: 'Mercado', drogaria: 'Saúde', farmacia: 'Saúde', saude: 'Saúde', transporte: 'Transporte', viagem: 'Lazer', lazer: 'Lazer', entretenimento: 'Lazer', educacao: 'Educação', servicos: 'Contas da casa', assinaturas: 'Assinaturas' };
+function plusMonths(d, k) {
+  const [y, m, dd] = d.split('-').map(Number), last = new Date(y, m - 1 + k + 1, 0).getDate();
+  return iso(new Date(y, m - 1 + k, Math.min(dd, last), 12));
+}
+function parseHeaderList(lines, ctx) {
+  const items = []; let cur = null, paid = 0, top = 0;
+  const letters = l => (l.match(/[a-zà-ú]/gi) || []).length;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (isHead(l)) { cur = findDate(l, ctx.today); continue; }
+    const m = l.match(MONEY); if (!m) continue;
+    // loja: próxima linha com texto de verdade (pula rabiscos dos ícones)
+    let j = i + 1, desc = '';
+    while (j < lines.length && j <= i + 3 && !MONEY.test(lines[j]) && !isHead(lines[j])) {
+      const c = lines[j].replace(/^(?:[^A-Za-z0-9]+|[a-z]{1,2}\b[^\s]*)\s+/, '').replace(/^(?:[^A-Za-z0-9]+|[a-z]{1,2}\b[^\s]*)\s+/, '');
+      if (letters(c) >= 3 && !/^parcela/i.test(c)) { desc = c; break; }
+      j++;
+    }
+    let parc = null;
+    for (let k = i + 1; k <= i + 4 && k < lines.length && !MONEY.test(lines[k]) && !isHead(lines[k]); k++) { const p = lines[k].match(/parcela\s*(\d{1,2})\s*(?:de|\/)\s*(\d{1,2})/i); if (p) { parc = [+p[1], +p[2]]; break; } }
+    if (!cur) { if (/[-+]\s*R/.test(l)) top++; continue; } // acima do primeiro cabeçalho: total da fatura ou compra sem data
+    const plus = /\+\s*R/.test(l);
+    if (PAYMENT.test(desc) || /pagamento on ?line|pagamento recebido/i.test(desc)) { paid++; continue; }
+    desc = desc.replace(/\s*[—–-]?\s*\bBRA$/, '').replace(/\s+[—–]\s+/g, ' ').trim();
+    const prev = i > 0 ? norm(lines[i - 1]).replace(/[^a-z ]/g, '').trim() : '';
+    const x = { desc: cleanDesc(desc) || desc, amount: r2(val(m[1]) * (plus ? -1 : 1)), date: cur, cat: null, line: i };
+    if (parc) { x.parc = parc.join('/'); x.desc += ` - Parcela ${parc[0]}/${parc[1]}`; if (parc[0] > 1) x.date = plusMonths(cur, parc[0] - 1); }
+    x.cat = x.amount > 0 ? (catFromText(x.desc) || BANKCAT[prev] || null) : null;
+    items.push(x);
+  }
+  return { items, cut: top, paid };
+}
+
 // text: o que o leitor achou; ctx: { today, accounts }
 export function parseImageText(text, ctx) {
   const raw = String(text || '').replace(/\r/g, '');
   const lines = raw.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const s = lines.join(' ');
   if (!RECEIPT.test(s) && lines.filter(l => MONEY.test(l)).length >= 2) {
-    const L = parseList(lines, ctx);
+    const L = lines.some(isHead) ? parseHeaderList(lines, ctx) : parseList(lines, ctx);
     if (L.items.length >= 2) return { kind: 'lista', items: L.items, cut: L.cut, paid: L.paid, acct: guessAcct(s, ctx.accounts || [], 'out') };
   }
   const out = { kind: RECEIPT.test(s) ? 'nota' : 'aviso', type: 'out', amount: null, date: null, desc: '', cat: null, acct: null, inst: 1 };
