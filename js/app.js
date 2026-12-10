@@ -561,6 +561,8 @@ function renderMes() {
     const inGrp = new Set(Object.values(catGroups()).flat());
     const fix = pendingFixed(ym);
     $('#main').innerHTML = `${alertsHtml()}
+      ${calHtml(list, ym)}
+      ${acctSpendHtml(list)}
       ${filterBar()}
       <div class="grid"><section><h2>Gastos por categoria${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
       <p class="note" style="margin-top:-6px">Toque no nome da categoria para ver só os lançamentos dela. Limite mensal é opcional; se passar, a barra fica vermelha.</p>
@@ -583,8 +585,6 @@ function renderMes() {
         <p class="note">Quer saber quanto sai da conta e quando? Toque em <b>Por pagamento</b> lá em cima.</p>
         <div class="tools"><button data-act="pdf">Importar fatura (PDF)</button></div>
       </section></div>
-      ${acctSpendHtml(list)}
-      ${calHtml(list, ym)}
       <section><h2>Lançamentos de ${mn}</h2>
       ${fix.length ? `<div class="fixbar"><span>${fix.length} fixo${fix.length > 1 ? 's' : ''} de ${mName(C.addMonths(ym, -1))} ainda não lançado${fix.length > 1 ? 's' : ''} neste mês (${esc(fix.slice(0, 3).map(t => t.desc || t.cat).join(', '))}${fix.length > 3 ? '…' : ''}).</span><button data-act="fixed">Lançar fixos</button></div>` : ''}
       ${filterTools()}
@@ -1335,7 +1335,7 @@ document.addEventListener('click', e => {
   const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig, !!fg.dataset.back); return; }
   const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel],[data-facct]');
   if (!el) return;
-  if (el.dataset.facct) { S.fa = S.fa === el.dataset.facct ? '' : el.dataset.facct; render(); const l = $('#list'); if (l && S.fa) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+  if (el.dataset.facct) { S.fa = S.fa === el.dataset.facct ? '' : el.dataset.facct; render(); return; }
   if (el.dataset.cat) { S.fc = S.fc === el.dataset.cat ? '' : el.dataset.cat; render(); const l = $('#list'); if (l && S.fc) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (el.dataset.id && el.dataset.id.startsWith('proj_')) {
     const t = txFor(curYm()).find(x => x.id === el.dataset.id); if (!t) return;
