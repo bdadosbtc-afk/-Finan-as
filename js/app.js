@@ -565,6 +565,7 @@ function renderMes() {
         <p class="note">Quer saber quanto sai da conta e quando? Toque em <b>Por pagamento</b> lá em cima.</p>
         <div class="tools"><button data-act="pdf">Importar fatura (PDF)</button></div>
       </section></div>
+      ${acctSpendHtml(list)}
       ${calHtml(list, ym)}
       <section><h2>Lançamentos de ${mn}</h2>
       ${fix.length ? `<div class="fixbar"><span>${fix.length} fixo${fix.length > 1 ? 's' : ''} de ${mName(C.addMonths(ym, -1))} ainda não lançado${fix.length > 1 ? 's' : ''} neste mês (${esc(fix.slice(0, 3).map(t => t.desc || t.cat).join(', '))}${fix.length > 3 ? '…' : ''}).</span><button data-act="fixed">Lançar fixos</button></div>` : ''}
@@ -597,6 +598,22 @@ function filterCal(list) { return list.filter(t => (!S.fa || t.acct === S.fa) &&
 // parcela 2/x em diante não tem dia de compra no mês: o banco cobra no fechamento da fatura
 const oldInst = t => t.inst && t.inst.n > 1 && !(t.pdate && t.pdate === t.date);
 const kfmt = v => { const a = Math.abs(v); return (v < 0 ? '−' : '') + (a >= 1000 ? (a / 1000).toFixed(a >= 10000 ? 0 : 1).replace('.', ',') + 'k' : Math.round(a)); };
+// Gastos do mês por cartão/conta; tocar filtra o mês (categorias, resumo e lista) por ela.
+function acctSpendHtml(list) {
+  const by = {};
+  for (const t of list) {
+    const e = C.effect(t), o = by[t.acct] || (by[t.acct] = { exp: 0, third: 0, n: 0 });
+    if (t.type === 'out') { o.exp += e.exp; o.n++; } else if (t.type === 'roll' && e.fee) { o.exp += e.fee; o.n++; } else if (t.type === 'third') { o.third += t.amount; o.n++; }
+  }
+  const rows = accts().filter(a => by[a.id] && by[a.id].n).map(a => ({ a, ...by[a.id] })).sort((x, y) => (C.isCard(y.a) - C.isCard(x.a)) || (y.exp - x.exp));
+  if (!rows.length) return '';
+  const mx = Math.max(1, ...rows.map(r => r.exp + r.third));
+  return `<section><h2>Gastos por cartão e conta</h2>
+    <p class="note" style="margin-top:-6px">Toque para ver o mês só desse cartão ou conta${S.fa ? '; toque de novo para ver tudo' : ''}.</p>
+    ${rows.map(r => `<div class="row${S.fa === r.a.id ? ' sel' : ''}"><button class="link" data-facct="${esc(r.a.id)}" style="padding:0;text-align:left;color:inherit;font:inherit;text-decoration:underline dotted;text-underline-offset:3px;min-height:0;justify-self:start">${esc(acctLabel(r.a))}</button><span class="vl">${fmt(r.exp)}</span>
+      <div class="mt"><i style="width:${Math.max(0, r.exp / mx * 100).toFixed(1)}%"></i></div>${r.third ? `<div class="parts">+ ${fmt(r.third)} de terceiros nesse ${C.isCard(r.a) ? 'cartão' : 'meio'}</div>` : ''}</div>`).join('')}
+  </section>`;
+}
 function calHtml(list, ym) {
   const day = {};
   let parc = 0;
@@ -1297,8 +1314,9 @@ function route() {
 }
 document.addEventListener('click', e => {
   const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig, !!fg.dataset.back); return; }
-  const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel]');
+  const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel],[data-facct]');
   if (!el) return;
+  if (el.dataset.facct) { S.fa = S.fa === el.dataset.facct ? '' : el.dataset.facct; render(); const l = $('#list'); if (l && S.fa) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (el.dataset.cat) { S.fc = S.fc === el.dataset.cat ? '' : el.dataset.cat; render(); const l = $('#list'); if (l && S.fc) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (el.dataset.id && el.dataset.id.startsWith('proj_')) {
     const t = txFor(curYm()).find(x => x.id === el.dataset.id); if (!t) return;
