@@ -836,8 +836,8 @@ function renderAno() {
     ${rows.map(r => `<tr class="tx" data-ym="${r.ym}" tabindex="0"><td>${cap(MES[+r.ym.slice(5) - 1])}</td><td class="num pos">${fmt(r.a)}</td><td class="num neg">${fmt(r.b)}</td><td class="num">${fmt(r.n)}</td>${S.mode === 'comp' ? `<td class="num pos">${fmt(r.est)}</td><td class="num">${fmt(r.roll)}</td><td class="num">${fmt(r.third)}</td>` : ''}</tr>`).join('')}
     </tbody></table></div>
     <div class="ymob">${rows.map(r => { const ex = S.mode === 'comp' ? [['Estornos', r.est], ['Rolado', r.roll], ['Terceiros', r.third]].filter(x => x[1]) : [];
-      return `<div class="ym" data-ym="${r.ym}" role="button" tabindex="0"><div class="ym1"><b>${cap(MES[+r.ym.slice(5) - 1])}</b><span class="${r.n < 0 ? 'neg' : 'pos'}">${r.n < 0 ? 'Faltou' : 'Sobrou'} <b>${fmt(Math.abs(r.n))}</b></span></div>
-        <div class="ym2"><span>Entradas <b class="pos">${fmt(r.a)}</b></span><span>Saídas <b class="neg">${fmt(r.b)}</b></span>${ex.map(([k, v]) => `<span>${k} <b>${fmt(v)}</b></span>`).join('')}</div></div>`; }).join('')}</div>
+      return `<div class="ym" data-ym="${r.ym}" role="button" tabindex="0"><div class="ym1"><b>${cap(MES[+r.ym.slice(5) - 1])}</b><span class="${r.n < 0 ? 'neg' : 'pos'}"><small>${r.n < 0 ? 'Faltou' : 'Sobrou'}</small> ${fmt(Math.abs(r.n))}</span></div>
+        <div class="ym2"><div><small>Entradas</small><b class="pos">${fmt(r.a)}</b></div><div><small>Saídas</small><b class="neg">${fmt(r.b)}</b></div>${ex.map(([k, v]) => `<div><small>${k}</small><b>${fmt(v)}</b></div>`).join('')}</div></div>`; }).join('')}</div>
     <p class="note">Toque num mês para abrir os lançamentos dele.</p></section>`;
   chart(() => bars($('#chart'), rows));
 }
