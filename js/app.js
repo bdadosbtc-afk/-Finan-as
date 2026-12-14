@@ -1354,19 +1354,26 @@ function ilDups(items) {
   pairs.sort((a, b) => a[0] - b[0]);
   const out = new Map(), usedT = new Set();
   for (const [d, i, t] of pairs) if (!out.has(i) && !usedT.has(t.id)) { out.set(i, { t, exact: d < 0.5 }); usedT.add(t.id); }
+  // mesma compra (mesmo valor e dia) lançada à mão em OUTRO cartão/conta: provável conta errada → oferece mover
+  items.forEach((x, i) => {
+    if (out.has(i)) return;
+    const t = txArr.find(t => t.acct !== S.il.acct && !t.src && !t.planned && t.type === 'out' && !usedT.has(t.id) && Math.abs(Math.abs(t.amount) - Math.abs(x.amount)) < 0.01 && day(t.date, x.date) < 0.5);
+    if (t) { out.set(i, { t, other: true }); usedT.add(t.id); }
+  });
   return out;
 }
 function renderImgList(first) {
   const I = S.il;
   const dups = ilDups(I.items);
   // mesma data = quase certeza de repetida (vem desmarcada); 1 a 3 dias = só um aviso (vem marcada)
-  I.items.forEach((x, i) => { const m = dups.get(i); x.dup = m ? m.t : null; x.exact = !!(m && m.exact); if (!x.touched) x.ok = !x.exact; });
-  const n = I.items.filter(x => x.ok).length;
+  I.items.forEach((x, i) => { const m = dups.get(i); x.dup = m ? m.t : null; x.exact = !!(m && m.exact); x.other = !!(m && m.other); if (!x.touched) x.ok = !x.exact; });
+  const n = I.items.filter(x => x.ok && !x.other).length, mv = I.items.filter(x => x.ok && x.other).length;
+  const selName = (acct(I.acct) || {}).name || '';
   const body = `<label>Conta ou cartão<select id="ilAcct">${accts().map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select></label>
     <p class="note">Achei ${I.items.length} compras. Confira as datas: "Ontem", "Sábado" etc. foram contadas a partir de hoje.${I.cut ? ` ${I.cut === 1 ? '1 compra cortada ou sem data no print ficou de fora' : I.cut + ' compras cortadas ou sem data no print ficaram de fora'}.` : ''}${I.paid ? ` ${I.paid === 1 ? '1 pagamento de fatura foi ignorado' : I.paid + ' pagamentos de fatura foram ignorados'} (não é gasto).` : ''}</p>
-    ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span class="vl">${fmt(x.amount)}${x.amount < 0 ? ' (estorno)' : ''}${x.dup ? `<br><small>${x.exact ? `Parece já lançada: ${esc(x.dup.desc || 'sem descrição')}` : `Tem uma parecida em ${dBr(x.dup.date)} (${esc(x.dup.desc || 'sem descrição')}), confira`}</small>` : ''}</span></label>
+    ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span class="vl">${fmt(x.amount)}${x.amount < 0 ? ' (estorno)' : ''}${x.dup ? `<br><small>${x.other ? `Já lançada no ${esc((acct(x.dup.acct) || {}).name || '?')} (${esc(x.dup.desc || 'sem descrição')}). ${x.ok ? `Vai ser movida para o ${esc(selName)}.` : 'Desmarcada: fica onde está.'}` : x.exact ? `Parece já lançada: ${esc(x.dup.desc || 'sem descrição')}` : `Tem uma parecida em ${dBr(x.dup.date)} (${esc(x.dup.desc || 'sem descrição')}), confira`}</small>` : ''}</span></label>
       <div class="g"><input data-ilt="${i}" value="${esc(x.desc)}" placeholder="Descrição" maxlength="80" aria-label="Descrição" style="grid-column:1/-1"><input type="date" data-ild="${i}" value="${x.date}" aria-label="Data"><select data-ilc="${i}" aria-label="Categoria">${catsOut().map(c => `<option${c === x.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`).join('')}
-    <button class="go" id="ilSave" style="width:100%;margin-top:14px"${n ? '' : ' disabled'}>${n ? `Lançar ${n} ${n === 1 ? 'compra' : 'compras'}` : 'Nenhuma marcada'}</button>`;
+    <button class="go" id="ilSave" style="width:100%;margin-top:14px"${n || mv ? '' : ' disabled'}>${[n ? `Lançar ${n} ${n === 1 ? 'compra' : 'compras'}` : '', mv ? `${n ? 'mover' : 'Mover'} ${mv} para o ${esc(selName)}` : ''].filter(Boolean).join(' e ') || 'Nenhuma marcada'}</button>`;
   S.detKey = null; S.detBack = null;
   const top = $('.detw').scrollTop;
   $('#detT').textContent = 'Compras do print'; $('#detB').innerHTML = body;
@@ -1383,12 +1390,15 @@ $('#detB').addEventListener('change', e => {
 $('#detB').addEventListener('click', e => {
   if (e.target.id !== 'ilSave' || !S.il) return;
   const I = S.il, a = acct(I.acct), now = Date.now();
-  const puts = I.items.filter(x => x.ok).map((x, k) => ({ id: newId() + k, type: 'out', amount: x.amount, date: x.date, desc: x.desc, acct: a.id, cat: x.cat, ts: now + k, via: 'img', payDate: C.dueFor(a, x.date) }));
+  const puts = I.items.filter(x => x.ok && !x.other).map((x, k) => ({ id: newId() + k, type: 'out', amount: x.amount, date: x.date, desc: x.desc, acct: a.id, cat: x.cat, ts: now + k, via: 'img', payDate: C.dueFor(a, x.date) }));
+  const moved = I.items.filter(x => x.ok && x.other && x.dup).map(x => ({ ...x.dup, acct: a.id, payDate: C.dueFor(a, x.dup.date) }));
+  puts.push(...moved);
   if (!puts.length) return;
   if (S.cfg.ilAcct !== a.id) { S.cfg.ilAcct = a.id; store.putCfg(S.cfg); }
   store.batch(puts, []);
   S.il = null; $('#det').close();
-  toast(`Lançadas ${puts.length} ${puts.length === 1 ? 'compra' : 'compras'}`);
+  const nn = puts.length - moved.length;
+  toast([nn ? `Lançadas ${nn} ${nn === 1 ? 'compra' : 'compras'}` : '', moved.length ? `${moved.length} ${moved.length === 1 ? 'movida' : 'movidas'} para o ${a.name}` : ''].filter(Boolean).join(' e '));
 });
 
 /* ---------------- Eventos ---------------- */
