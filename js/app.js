@@ -601,9 +601,11 @@ function renderMes() {
         <div class="fg" data-fig="k-net" role="button" tabindex="0"><span>${c.net >= 0 ? 'Sobra' : 'Falta'}</span><div class="big">${fmt(Math.abs(c.net))}</div><small>entra − sai</small></div>
         <div class="fg" data-fig="k-fat" role="button" tabindex="0"><span>Faturas</span><div class="big">${fmt(c.outFat)}</div><small>${c.faturas.length} vencendo no mês</small></div>
       </div>`;
-    $('#main').innerHTML = `${alertsHtml(['bills', 'imp'])}${filterBar()}
+    S.cash = c;
+    $('#main').innerHTML = `${alertsHtml(['bills', 'imp'])}${cashAcctHtml(c)}${filterBar()}
       <div class="grid"><section><h2>Faturas que vencem em ${mn}</h2>
-      ${c.faturas.length ? c.faturas.map(f => `<div class="card" style="margin-bottom:12px"><div class="row" style="border:0;padding-top:0"><b>${esc(f.name)} · vence ${dBr(f.due)}</b><span class="vl neg"><b>${fmt(f.cash)}</b></span></div>
+      <p class="note" style="margin-top:-6px">Toque numa fatura para ver as compras dela.</p>
+      ${c.faturas.length ? c.faturas.map(f => `<div class="card bill" data-bill="${esc(f.acct + '|' + f.due)}" role="button" tabindex="0" style="margin-bottom:12px"><div class="row" style="border:0;padding-top:0"><b>${esc(f.name)} · vence ${dBr(f.due)} ›</b><span class="vl neg"><b>${fmt(f.cash)}</b></span></div>
         <div class="note">Total da fatura ${fmt(f.total)}${f.rolled > 0 ? ` · ${fmt(f.rolled)} já pagos com rolagem` : ''}${f.paid > 0 ? ` · ${fmt(f.paid)} adiantados` : ''}${f.third > 0 ? ` · ${fmt(f.third)} são de terceiros` : ''}${f.planned > 0 ? ` · ${fmt(f.planned)} em parcelas previstas` : ''}</div></div>`).join('') : '<div class="empty">Nenhuma fatura vence neste mês.</div>'}
       </section><section><h2>Fora do cartão</h2>
         <div class="row"><span>Débito, Pix e dinheiro</span><span class="vl neg">${fmt(c.direct)}</span></div>
@@ -612,6 +614,34 @@ function renderMes() {
       </section></div>
       <section><h2>Lançamentos que pesam em ${mn}</h2>${filterTools()}<div id="list">${listHtml(c.list, 'payDate')}</div></section>`;
   }
+}
+// Visão por pagamento: quanto sai em cada cartão (fatura) e em cada conta (débito/Pix) no mês.
+function cashAcctHtml(c) {
+  const by = {};
+  for (const f of c.faturas) by[f.acct] = (by[f.acct] || 0) + f.cash;
+  for (const t of c.list) { const a = acct(t.acct); if (!a || C.isCard(a) || t.type === 'in' || t.type === 'recv') continue; by[a.id] = (by[a.id] || 0) + (t.type === 'pay' ? +t.amount || 0 : C.billAmount(t)); }
+  const rows = accts().filter(a => by[a.id] > 0).map(a => ({ a, v: C.r2(by[a.id]) })).sort((x, y) => (C.isCard(y.a) - C.isCard(x.a)) || (y.v - x.v));
+  if (!rows.length) return '';
+  const mx = Math.max(1, ...rows.map(r => r.v));
+  return `<section><h2>Sai da conta por cartão e conta</h2>
+    <p class="note" style="margin-top:-6px">Cartão: o que falta pagar da fatura que vence no mês. Conta: débito, Pix e boletos. Toque para ver só os lançamentos dele${S.fa ? '; toque de novo para ver tudo' : ''}.</p>
+    ${rows.map(r => `<div class="row${S.fa === r.a.id ? ' sel' : ''}"><button class="link" data-facct="${esc(r.a.id)}" style="padding:0;text-align:left;color:inherit;font:inherit;text-decoration:underline dotted;text-underline-offset:3px;min-height:0;justify-self:start">${esc(acctLabel(r.a))}</button><span class="vl">${fmt(r.v)}</span><div class="mt"><i style="width:${(r.v / mx * 100).toFixed(1)}%"></i></div></div>`).join('')}
+  </section>`;
+}
+function openBill(key) {
+  const [id, due] = key.split('|'), c = S.cash; if (!c) return;
+  const f = c.faturas.find(x => x.acct === id && x.due === due); if (!f) return;
+  const items = c.list.filter(t => t.acct === id && t.payDate === due);
+  const pays = txArr.filter(t => (t.type === 'roll' || t.type === 'pay') && t.target && t.target.kind === 'fatura' && t.target.acct === id && t.target.due === due);
+  const line = (l, v, cls = '') => v ? `<div class="row"><span>${l}</span><span class="vl ${cls}">${fmt(v)}</span></div>` : '';
+  const body = `${line('Total da fatura', f.total, 'neg')}${line('Já pago com rolagem', f.rolled)}${line('Adiantado', f.paid)}${line('De terceiros (dentro do total)', f.third)}${line('Parcelas previstas (dentro do total)', f.planned)}
+    <div class="row"><span><b>Falta pagar</b></span><span class="vl neg"><b>${fmt(f.cash)}</b></span></div>
+    <h3 class="askh">Compras desta fatura (${items.length})</h3>${txTable(items, 'date')}
+    ${pays.length ? `<h3 class="askh">Pagamentos antecipados e rolagens</h3>${txTable(pays, 'date')}` : ''}
+    <button class="link" data-facct="${esc(id)}" style="margin-top:12px">${S.fa === id ? 'Ver todos os cartões no mês' : 'Ver só este cartão no mês'}</button>`;
+  S.detKey = null; S.detBack = null; S.il = null;
+  $('#detT').textContent = `Fatura ${f.name} · vence ${dBr(due)}`; $('#detB').innerHTML = body; $('#detB').scrollTop = 0; $('.detw').scrollTop = 0;
+  const d = $('#det'); if (!d.open) d.showModal();
 }
 function filterCal(list) { return list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc)); }
 // parcela 2/x em diante não tem dia de compra no mês: o banco cobra no fechamento da fatura
@@ -1364,9 +1394,10 @@ function route() {
 }
 document.addEventListener('click', e => {
   const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig, !!fg.dataset.back); return; }
-  const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel],[data-facct]');
+  const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel],[data-facct],[data-bill]');
   if (!el) return;
-  if (el.dataset.facct) { S.fa = S.fa === el.dataset.facct ? '' : el.dataset.facct; render(); return; }
+  if (el.dataset.facct) { S.fa = S.fa === el.dataset.facct ? '' : el.dataset.facct; if ($('#det').open) $('#det').close(); render(); return; }
+  if (el.dataset.bill) { openBill(el.dataset.bill); return; }
   if (el.dataset.cat) { S.fc = S.fc === el.dataset.cat ? '' : el.dataset.cat; render(); const l = $('#list'); if (l && S.fc) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (el.dataset.id && el.dataset.id.startsWith('proj_')) {
     const t = txFor(curYm()).find(x => x.id === el.dataset.id); if (!t) return;
