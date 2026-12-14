@@ -624,9 +624,22 @@ function cashAcctHtml(c) {
   if (!rows.length) return '';
   const mx = Math.max(1, ...rows.map(r => r.v));
   return `<section><h2>Sai da conta por cartão e conta</h2>
-    <p class="note" style="margin-top:-6px">Cartão: o que falta pagar da fatura que vence no mês. Conta: débito, Pix e boletos. Toque para ver só os lançamentos dele${S.fa ? '; toque de novo para ver tudo' : ''}.</p>
-    ${rows.map(r => `<div class="row${S.fa === r.a.id ? ' sel' : ''}"><button class="link" data-facct="${esc(r.a.id)}" style="padding:0;text-align:left;color:inherit;font:inherit;text-decoration:underline dotted;text-underline-offset:3px;min-height:0;justify-self:start">${esc(acctLabel(r.a))}</button><span class="vl">${fmt(r.v)}</span><div class="mt"><i style="width:${(r.v / mx * 100).toFixed(1)}%"></i></div></div>`).join('')}
+    <p class="note" style="margin-top:-6px">Cartão: o que falta pagar da fatura que vence no mês. Conta: débito, Pix e boletos. Toque para ver os lançamentos.</p>
+    ${rows.map(r => `<div class="row${S.fa === r.a.id ? ' sel' : ''}"><button class="link" data-cacct="${esc(r.a.id)}" style="padding:0;text-align:left;color:inherit;font:inherit;text-decoration:underline dotted;text-underline-offset:3px;min-height:0;justify-self:start">${esc(acctLabel(r.a))}</button><span class="vl">${fmt(r.v)}</span><div class="mt"><i style="width:${(r.v / mx * 100).toFixed(1)}%"></i></div></div>`).join('')}
   </section>`;
+}
+function openCashAcct(id) {
+  const c = S.cash, a = acct(id); if (!c || !a) return;
+  const f = c.faturas.find(x => x.acct === id);
+  if (C.isCard(a) && f) return openBill(id + '|' + f.due);
+  const items = c.list.filter(t => t.acct === id && t.type !== 'in' && t.type !== 'recv');
+  const tot = items.reduce((s, t) => s + (t.type === 'pay' ? +t.amount || 0 : C.billAmount(t)), 0);
+  const body = `<div class="row"><span><b>Sai da conta no mês</b></span><span class="vl neg"><b>${fmt(tot)}</b></span></div>
+    <h3 class="askh">Lançamentos (${items.length})</h3>${txTable(items, 'payDate')}
+    <button class="link" data-facct="${esc(id)}" style="margin-top:12px">${S.fa === id ? 'Ver todas as contas no mês' : 'Ver só esta conta no mês'}</button>`;
+  S.detKey = null; S.detBack = null; S.il = null;
+  $('#detT').textContent = acctLabel(a); $('#detB').innerHTML = body; $('#detB').scrollTop = 0; $('.detw').scrollTop = 0;
+  const d = $('#det'); if (!d.open) d.showModal();
 }
 function openBill(key) {
   const [id, due] = key.split('|'), c = S.cash; if (!c) return;
@@ -1394,10 +1407,11 @@ function route() {
 }
 document.addEventListener('click', e => {
   const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig, !!fg.dataset.back); return; }
-  const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel],[data-facct],[data-bill]');
+  const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel],[data-facct],[data-bill],[data-cacct]');
   if (!el) return;
   if (el.dataset.facct) { S.fa = S.fa === el.dataset.facct ? '' : el.dataset.facct; if ($('#det').open) $('#det').close(); render(); return; }
   if (el.dataset.bill) { openBill(el.dataset.bill); return; }
+  if (el.dataset.cacct) { openCashAcct(el.dataset.cacct); return; }
   if (el.dataset.cat) { S.fc = S.fc === el.dataset.cat ? '' : el.dataset.cat; render(); const l = $('#list'); if (l && S.fc) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (el.dataset.id && el.dataset.id.startsWith('proj_')) {
     const t = txFor(curYm()).find(x => x.id === el.dataset.id); if (!t) return;
