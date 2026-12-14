@@ -832,9 +832,13 @@ function renderAno() {
     <div class="fg"><span>${tot.n >= 0 ? 'Sobra' : 'Falta'}</span><div class="big">${fmt(Math.abs(tot.n))}</div></div><div class="fg"><span>${S.mode === 'comp' ? 'Média de gastos' : 'Média de saídas'}</span><div class="big">${fmt(act.length ? tot.b / act.length : 0)}</div><small>por mês com lançamentos</small></div></div>
     <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Entradas e saídas por mês"></svg></div>
     <div class="leg"><span><i style="background:var(--bink)"></i>Entradas</span><span><i style="background:var(--acc)"></i>Saídas</span><span>- - - Sobra</span></div>`;
-  $('#main').innerHTML = `${S.mode === 'comp' ? filterBar() : ''}<section><h2>Mês a mês${S.mode === 'comp' && (S.fc || S.fa) ? ' · ' + esc([S.fc, S.fa && (acct(S.fa) || {}).name].filter(Boolean).join(' · ')) : ''}</h2><div class="scroll"><table><thead><tr><th>Mês</th><th class="num">Entradas</th><th class="num">Saídas</th><th class="num">Sobra</th>${S.mode === 'comp' ? '<th class="num">Estornos</th><th class="num">Rolado</th><th class="num">Terceiros</th>' : ''}</tr></thead><tbody>
+  $('#main').innerHTML = `${S.mode === 'comp' ? filterBar() : ''}<section><h2>Mês a mês${S.mode === 'comp' && (S.fc || S.fa) ? ' · ' + esc([S.fc, S.fa && (acct(S.fa) || {}).name].filter(Boolean).join(' · ')) : ''}</h2><div class="scroll ydesk"><table><thead><tr><th>Mês</th><th class="num">Entradas</th><th class="num">Saídas</th><th class="num">Sobra</th>${S.mode === 'comp' ? '<th class="num">Estornos</th><th class="num">Rolado</th><th class="num">Terceiros</th>' : ''}</tr></thead><tbody>
     ${rows.map(r => `<tr class="tx" data-ym="${r.ym}" tabindex="0"><td>${cap(MES[+r.ym.slice(5) - 1])}</td><td class="num pos">${fmt(r.a)}</td><td class="num neg">${fmt(r.b)}</td><td class="num">${fmt(r.n)}</td>${S.mode === 'comp' ? `<td class="num pos">${fmt(r.est)}</td><td class="num">${fmt(r.roll)}</td><td class="num">${fmt(r.third)}</td>` : ''}</tr>`).join('')}
-    </tbody></table></div><p class="note">Toque num mês para abrir os lançamentos dele.</p></section>`;
+    </tbody></table></div>
+    <div class="ymob">${rows.map(r => { const ex = S.mode === 'comp' ? [['Estornos', r.est], ['Rolado', r.roll], ['Terceiros', r.third]].filter(x => x[1]) : [];
+      return `<div class="ym" data-ym="${r.ym}" role="button" tabindex="0"><div class="ym1"><b>${cap(MES[+r.ym.slice(5) - 1])}</b><span class="${r.n < 0 ? 'neg' : 'pos'}">${r.n < 0 ? 'Faltou' : 'Sobrou'} <b>${fmt(Math.abs(r.n))}</b></span></div>
+        <div class="ym2"><span>Entradas <b class="pos">${fmt(r.a)}</b></span><span>Saídas <b class="neg">${fmt(r.b)}</b></span>${ex.map(([k, v]) => `<span>${k} <b>${fmt(v)}</b></span>`).join('')}</div></div>`; }).join('')}</div>
+    <p class="note">Toque num mês para abrir os lançamentos dele.</p></section>`;
   chart(() => bars($('#chart'), rows));
 }
 
