@@ -551,7 +551,7 @@ function render() {
 
 function filterList(list) {
   const q = S.q.trim().toLowerCase(), ft = S.ft;
-  return list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc) && (!ft || t.type === ft || (ft === 'est' && t.type === 'out' && t.amount < 0) || (ft === 'card' && C.isCard(acct(t.acct)))) && (!q || ((t.desc || '') + ' ' + catOf(t) + ' ' + (t.person || '')).toLowerCase().includes(q)));
+  return list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc) && (!ft || t.type === ft || (ft === 'est' && t.type === 'out' && t.amount < 0) || (ft === 'card' && C.isCard(acct(t.acct))) || (ft === 'parc' && t.inst && t.inst.t > 1)) && (!q || ((t.desc || '') + ' ' + catOf(t) + ' ' + (t.person || '')).toLowerCase().includes(q)));
 }
 function listHtml(list, dateKey) {
   const f = filterList(list);
@@ -807,7 +807,7 @@ function calHtml(list, ym) {
 }
 function filterTools() {
   return `<div class="tools"><input type="search" id="q" placeholder="Buscar" value="${esc(S.q)}" aria-label="Buscar">
-    <select id="ft" aria-label="Filtrar"><option value="">Tudo</option>${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}"${S.ft === k ? ' selected' : ''}>${v}</option>`).join('')}<option value="card"${S.ft === 'card' ? ' selected' : ''}>Só cartão</option><option value="est"${S.ft === 'est' ? ' selected' : ''}>Só estornos</option></select></div>`;
+    <select id="ft" aria-label="Filtrar"><option value="">Tudo</option>${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}"${S.ft === k ? ' selected' : ''}>${v}</option>`).join('')}<option value="card"${S.ft === 'card' ? ' selected' : ''}>Só cartão</option><option value="parc"${S.ft === 'parc' ? ' selected' : ''}>Só parcelados</option><option value="est"${S.ft === 'est' ? ' selected' : ''}>Só estornos</option></select></div>`;
 }
 function pendingFixed(ym) {
   const prev = C.addMonths(ym, -1);
