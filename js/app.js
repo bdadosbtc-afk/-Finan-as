@@ -696,6 +696,21 @@ function cashAcctHtml(c) {
     ${rows.map(r => `<div class="row${S.fa === r.a.id ? ' sel' : ''}"><button class="link" data-cacct="${esc(r.a.id)}" style="padding:0;text-align:left;color:inherit;font:inherit;text-decoration:underline dotted;text-underline-offset:3px;min-height:0;justify-self:start">${esc(acctLabel(r.a))}</button><span class="vl">${fmt(r.v)}</span><div class="mt"><i style="width:${(r.v / mx * 100).toFixed(1)}%"></i></div></div>`).join('')}
   </section>`;
 }
+// Por compra: o que foi comprado no mês nesse cartão/conta (pela data da compra)
+function openSpendAcct(id) {
+  const a = acct(id), list = S.compList || []; if (!a) return;
+  const items = list.filter(t => t.acct === id && (t.type === 'out' || t.type === 'third' || (t.type === 'roll' && C.effect(t).fee)));
+  const mine = items.reduce((s, t) => s + (t.type === 'out' ? C.effect(t).exp : t.type === 'roll' ? C.effect(t).fee : 0), 0);
+  const third = items.filter(t => t.type === 'third').reduce((s, t) => s + t.amount, 0);
+  const body = `<div class="row"><span><b>Seus gastos no mês</b></span><span class="vl neg"><b>${fmt(mine)}</b></span></div>
+    ${third ? `<div class="row"><span>De terceiros</span><span class="vl">${fmt(third)}</span></div>` : ''}
+    <p class="note">Pela data da compra (inclui parcelas de compras antigas que caem neste mês). Toque num lançamento para editar.</p>
+    <h3 class="askh">Lançamentos (${items.length})</h3>${txTable(items)}
+    <button class="link" data-facct="${esc(id)}" style="margin-top:12px">${S.fa === id ? 'Ver todos os cartões e contas no mês' : 'Filtrar a tela do mês só por este'}</button>`;
+  S.detKey = null; S.detBack = null; S.il = null;
+  $('#detT').textContent = acctLabel(a) + ' · ' + mName(curYm()); $('#detB').innerHTML = body; $('#detB').scrollTop = 0; $('.detw').scrollTop = 0;
+  const d = $('#det'); if (!d.open) d.showModal();
+}
 function openCashAcct(id) {
   const c = S.cash, a = acct(id); if (!c || !a) return;
   const f = c.faturas.find(x => x.acct === id);
@@ -758,7 +773,7 @@ function moveMes(k, d) {
   [o[i], o[j]] = [o[j], o[i]]; S.cfg.mesOrder = o; store.putCfg(S.cfg); render();
 }
 function acctSpendHtml(list) {
-  const by = {};
+  const by = {}; S.compList = list;
   for (const t of list) {
     const e = C.effect(t), o = by[t.acct] || (by[t.acct] = { exp: 0, third: 0, n: 0 });
     if (t.type === 'out') { o.exp += e.exp; o.n++; } else if (t.type === 'roll' && e.fee) { o.exp += e.fee; o.n++; } else if (t.type === 'third') { o.third += t.amount; o.n++; }
@@ -767,8 +782,8 @@ function acctSpendHtml(list) {
   if (!rows.length) return '';
   const mx = Math.max(1, ...rows.map(r => r.exp + r.third));
   return `<section><h2>Gastos por cartão e conta</h2>
-    <p class="note" style="margin-top:-6px">Toque para ver o mês só desse cartão ou conta${S.fa ? '; toque de novo para ver tudo' : ''}.</p>
-    ${rows.map(r => `<div class="row${S.fa === r.a.id ? ' sel' : ''}"><button class="link" data-facct="${esc(r.a.id)}" style="padding:0;text-align:left;color:inherit;font:inherit;text-decoration:underline dotted;text-underline-offset:3px;min-height:0;justify-self:start">${esc(acctLabel(r.a))}</button><span class="vl">${fmt(r.exp)}</span>
+    <p class="note" style="margin-top:-6px">Toque para ver as compras do mês nesse cartão ou conta.</p>
+    ${rows.map(r => `<div class="row${S.fa === r.a.id ? ' sel' : ''}"><button class="link" data-sacct="${esc(r.a.id)}" style="padding:0;text-align:left;color:inherit;font:inherit;text-decoration:underline dotted;text-underline-offset:3px;min-height:0;justify-self:start">${esc(acctLabel(r.a))}</button><span class="vl">${fmt(r.exp)}</span>
       <div class="mt"><i style="width:${Math.max(0, r.exp / mx * 100).toFixed(1)}%"></i></div>${r.third ? `<div class="parts">+ ${fmt(r.third)} de terceiros nesse ${C.isCard(r.a) ? 'cartão' : 'meio'}</div>` : ''}</div>`).join('')}
   </section>`;
 }
@@ -1509,11 +1524,12 @@ function route() {
 }
 document.addEventListener('click', e => {
   const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig, !!fg.dataset.back); return; }
-  const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel],[data-facct],[data-bill],[data-cacct]');
+  const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel],[data-facct],[data-bill],[data-cacct],[data-sacct]');
   if (!el) return;
   if (el.dataset.facct) { S.fa = S.fa === el.dataset.facct ? '' : el.dataset.facct; if ($('#det').open) $('#det').close(); render(); return; }
   if (el.dataset.bill) { openBill(el.dataset.bill); return; }
   if (el.dataset.cacct) { openCashAcct(el.dataset.cacct); return; }
+  if (el.dataset.sacct) { openSpendAcct(el.dataset.sacct); return; }
   if (el.dataset.cat) { S.fc = S.fc === el.dataset.cat ? '' : el.dataset.cat; render(); const l = $('#list'); if (l && S.fc) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (el.dataset.id && el.dataset.id.startsWith('proj_')) {
     const t = txFor(curYm()).find(x => x.id === el.dataset.id); if (!t) return;
