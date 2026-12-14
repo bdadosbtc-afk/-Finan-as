@@ -20,8 +20,6 @@ function getWorker() {
       workerPath: BASE + 'worker.min.js', corePath: BASE, langPath: BASE + 'lang',
       logger: m => progress(m),
     }))
-    // modo "coluna de texto": mantém nome e valor na mesma linha em telas com valor à direita
-    .then(w => w.setParameters({ tessedit_pageseg_mode: '4' }).then(() => w))
     .catch(e => { worker = null; throw e; }));
 }
 
@@ -41,15 +39,32 @@ async function prepare(file) {
   return cv;
 }
 
-export async function readImage(file, onProgress = () => {}) {
+// psm '4' = "coluna de texto": mantém nome e valor na mesma linha em telas com valor à direita.
+// psm '3' = automático: separa as colunas, mas lê melhor valores ao lado de ícones.
+async function ocr(cv, psm, onProgress, label = '') {
   progress = m => {
-    if (m.status === 'recognizing text') onProgress('Lendo o texto… ' + Math.round(m.progress * 100) + '%');
+    if (m.status === 'recognizing text') onProgress('Lendo o texto' + label + '… ' + Math.round(m.progress * 100) + '%');
     else if (/loading|initializ/.test(m.status)) onProgress('Preparando o leitor (só demora na primeira vez)…');
   };
   const w = await getWorker();
-  const cv = await prepare(file);
+  await w.setParameters({ tessedit_pageseg_mode: psm });
   const { data } = await w.recognize(cv);
   return data.text || '';
+}
+export async function readImage(file, onProgress = () => {}, psm = '4') {
+  return ocr(await prepare(file), psm, onProgress);
+}
+// Lê e interpreta. Se a lista parecer incompleta (menos compras que valores na tela, ou sem nome), lê de novo no modo automático e fica com a melhor.
+export async function readAndParse(file, ctx, onProgress = () => {}) {
+  const cv = await prepare(file);
+  const t4 = await ocr(cv, '4', onProgress);
+  const r4 = parseImageText(t4, ctx);
+  const ls = t4.split('\n');
+  const vals = Math.max(ls.filter(l => MONEY.test(l)).length, (t4.match(/R\s?[$S§5]\s?[-\d]/g) || []).length, ls.filter(l => /(^|\s)\d{1,2}\/\d{1,2}(\/\d{2,4})?\s*$/.test(l)).length);
+  const good = r => r.kind === 'lista' ? r.items.filter(x => x.desc).length : 0;
+  if (vals < 2 || (r4.kind === 'lista' && good(r4) >= vals - 1)) return r4;
+  const r3 = parseImageText(await ocr(cv, '3', onProgress, ' de novo'), ctx);
+  return good(r3) > good(r4) ? r3 : r4;
 }
 
 /* ---------------- Interpretação do texto ---------------- */
@@ -145,6 +160,7 @@ function parseList(lines, ctx) {
     const m = l.match(MONEY);
     if (m) {
       let before = l.slice(0, m.index).replace(/[+\-–—]\s*$/, '');
+      const px = before.match(/\b(\d{1,2})\s?x\s*de\s*$/i); if (px) before = before.slice(0, px.index);
       const ld = leadDate(before, ctx.today);
       if (ld) before = before.slice(ld.len);
       if (PAYMENT.test(before)) { paid++; pending = null; return; }
@@ -161,6 +177,7 @@ function parseList(lines, ctx) {
       pending = { desc, amount: r2(val(m[1]) * (ref ? -1 : 1)), date: ld ? ld.date : null, cat: null, line: i };
       const p = l.match(/parcela\s*(\d{1,2})\s*\/\s*(\d{1,2})/i);
       if (p) pending.parc = `${p[1]}/${p[2]}`;
+      else if (px && +px[1] > 1) { pending.parc = `1/${px[1]}`; pending.px = +px[1]; }
       items.push(pending); used.add(i);
       return;
     }
@@ -237,6 +254,36 @@ function parseHeaderList(lines, ctx) {
   return { items, cut: top, paid };
 }
 
+// Colunas separadas (app do Inter lido no modo automático): primeiro os nomes, cada um terminando
+// na linha de categoria ("Restaurantes", "Outros"…), depois os valores com as datas. Junta na ordem.
+const SCREEN = /movimenta|todos|parcelamentos|[àa] vista|^\S*\s*\d{1,2}:\d{2}/i;
+function fillNames(lines, items) {
+  const first = lines.findIndex(l => MONEY.test(l)); if (first < 1) return;
+  const blocks = []; let cur = [];
+  for (const l of lines.slice(0, first)) {
+    const w = norm(stripJunk(l)).replace(/[^a-z ]/g, '').trim();
+    if (BANKCAT[w] || w === 'outros') { if (cur.length) blocks.push({ name: cur.join(' '), bcat: BANKCAT[w] || null }); cur = []; continue; }
+    if (SCREEN.test(l) || lineDate(l, '2000-01-01')) continue;
+    const c = stripJunk(l).replace(/\s*[—–-]?\s*\bBRA\b.*$/, '').trim();
+    if ((c.match(/[a-zà-ú]/gi) || []).length >= 3) cur.push(c);
+  }
+  const n = Math.min(blocks.length, items.length);
+  for (let k = 0; k < n; k++) {
+    const x = items[k], b = blocks[k];
+    if (!x.desc) x.desc = cleanDesc(b.name) || b.name;
+    if (x.amount > 0 && !x.cat) x.cat = catFromText(x.desc) || b.bcat || null;
+  }
+}
+// Lista em ordem de data (mais nova em cima): "1/12" entre 12/12 e 10/12 era "11/12" com um dígito perdido.
+function fixDays(items) {
+  for (let k = 1; k < items.length - 1; k++) {
+    const x = items[k], a = items[k - 1].date, nx = items.slice(k + 1).find(y => y.date && y.date !== x.date && y.date <= a), b = nx && nx.date;
+    if (!a || !b || !x.date || a < b || (x.date <= a && x.date >= b)) continue;
+    const d = +x.date.slice(8, 10); if (d > 3) continue;
+    const c = x.date.slice(0, 8) + (d + 10); if (c <= a && c >= b) x.date = c;
+  }
+}
+
 // text: o que o leitor achou; ctx: { today, accounts }
 export function parseImageText(text, ctx) {
   const raw = String(text || '').replace(/\r/g, '');
@@ -249,6 +296,9 @@ export function parseImageText(text, ctx) {
   if (!RECEIPT.test(s) && lines.filter(l => MONEY.test(l)).length >= 2) {
     let L = lines.some(isHead) ? parseHeaderList(lines, ctx) : parseList(lines, ctx);
     if (L.items.length < 2) { const Z = zipColumns(lines, ctx); if (Z && Z.items.length > L.items.length) L = Z; }
+    if (L.items.length >= 2 && L.items.filter(x => !x.desc).length * 2 >= L.items.length) fillNames(lines, L.items);
+    fixDays(L.items);
+    for (const x of L.items) if (x.px) { if (!/parcela/i.test(x.desc)) x.desc = (x.desc ? x.desc + ' - ' : '') + `Parcela 1/${x.px}`; delete x.px; }
     if (L.items.length >= 2) return { kind: 'lista', items: L.items, cut: L.cut, paid: L.paid, acct: guessAcct(s, ctx.accounts || [], 'out') };
   }
   const out = { kind: RECEIPT.test(s) ? 'nota' : 'aviso', type: 'out', amount: null, date: null, desc: '', cat: null, acct: null, inst: 1 };

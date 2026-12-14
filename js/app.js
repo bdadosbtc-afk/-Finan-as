@@ -1,7 +1,7 @@
 import * as C from './calc.js';
 import { pdfLines, parseAny, guessChoice, mkey, catFromText } from './pdf.js';
 import { answer as askAnswer, EXAMPLES as ASK_EX } from './ask.js';
-import { readImage, parseImageText } from './ocr.js';
+import { readAndParse } from './ocr.js';
 
 const FIREBASE = {
   apiKey: 'AIzaSyB12tbMR-MrdJ8VJDxqHAYm6SxwJdoIQ8E',
@@ -1338,8 +1338,7 @@ $('#fFile').addEventListener('change', async () => {
   btn.disabled = true; msg.textContent = 'Preparando o leitor…';
   let r;
   try {
-    const text = await readImage(file, m => { msg.textContent = m; });
-    r = parseImageText(text, { today: today(), accounts: accts() });
+    r = await readAndParse(file, { today: today(), accounts: accts() }, m => { msg.textContent = m; });
   } catch (e) { console.error(e); btn.disabled = false; msg.textContent = 'Não consegui abrir o leitor. Verifique a internet na primeira vez e tente de novo.'; return; }
   btn.disabled = false;
   if (r.kind === 'lista') { msg.hidden = true; dlg.close(); openImgList(r); return; }
