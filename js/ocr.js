@@ -49,21 +49,24 @@ async function ocr(cv, psm, onProgress, label = '') {
   const w = await getWorker();
   await w.setParameters({ tessedit_pageseg_mode: psm });
   const { data } = await w.recognize(cv);
-  return data.text || '';
+  // posição (altura) de cada linha na tela: usada para juntar nome e valor quando o leitor separa as colunas
+  const boxes = (data.lines || []).map(l => ({ t: String(l.text || '').replace(/\s+/g, ' ').trim(), y: (l.bbox.y0 + l.bbox.y1) / 2, h: l.bbox.y1 - l.bbox.y0 }));
+  return { text: data.text || '', boxes };
 }
 export async function readImage(file, onProgress = () => {}, psm = '4') {
-  return ocr(await prepare(file), psm, onProgress);
+  return (await ocr(await prepare(file), psm, onProgress)).text;
 }
 // Lê e interpreta. Se a lista parecer incompleta (menos compras que valores na tela, ou sem nome), lê de novo no modo automático e fica com a melhor.
 export async function readAndParse(file, ctx, onProgress = () => {}) {
   const cv = await prepare(file);
-  const t4 = await ocr(cv, '4', onProgress);
-  const r4 = parseImageText(t4, ctx);
+  const o4 = await ocr(cv, '4', onProgress), t4 = o4.text;
+  const r4 = parseImageText(t4, ctx, o4.boxes);
   const ls = t4.split('\n');
   const vals = Math.max(ls.filter(l => MONEY.test(l)).length, (t4.match(/R\s?[$S§5]\s?[-\d]/g) || []).length, ls.filter(l => /(^|\s)\d{1,2}\/\d{1,2}(\/\d{2,4})?\s*$/.test(l)).length);
   const good = r => r.kind === 'lista' ? r.items.filter(x => x.desc).length : 0;
   if (vals < 2 || (r4.kind === 'lista' && good(r4) >= vals - 1)) return r4;
-  const r3 = parseImageText(await ocr(cv, '3', onProgress, ' de novo'), ctx);
+  const o3 = await ocr(cv, '3', onProgress, ' de novo');
+  const r3 = parseImageText(o3.text, ctx, o3.boxes);
   return good(r3) > good(r4) ? r3 : r4;
 }
 
@@ -257,27 +260,35 @@ function parseHeaderList(lines, ctx) {
 // Colunas separadas (app do Inter lido no modo automático): primeiro os nomes, cada um terminando
 // na linha de categoria ("Restaurantes", "Outros"…), depois os valores com as datas. Junta na ordem.
 const SCREEN = /movimenta|todos|parcelamentos|[àa] vista|^\S*\s*\d{1,2}:\d{2}/i;
-function fillNames(lines, items) {
-  const first = lines.findIndex(l => MONEY.test(l)); if (first < 1) return;
-  const blocks = []; let cur = [];
-  for (const l of lines.slice(0, first)) {
-    const w = norm(stripJunk(l)).replace(/[^a-z ]/g, '').trim();
-    if (BANKCAT[w] || w === 'outros') { if (cur.length) blocks.push({ name: cur.join(' '), bcat: BANKCAT[w] || null }); cur = []; continue; }
-    if (SCREEN.test(l) || lineDate(l, '2000-01-01')) continue;
+function fillNames(lines, items, ys) {
+  const first = lines.findIndex(l => MONEY.test(l)); if (first < 1) return [];
+  const blocks = []; let cur = [], y0 = null;
+  lines.slice(0, first).forEach((l, i) => {
+    const w = norm(stripJunk(l)).replace(/[^a-z ]/g, '').trim(), y = ys && ys[i];
+    if (BANKCAT[w] || w === 'outros') { if (cur.length) blocks.push({ name: cur.join(' '), bcat: BANKCAT[w] || null, y0, y1: y ? y.y + y.h / 2 : null }); cur = []; y0 = null; return; }
+    if (SCREEN.test(l) || lineDate(l, '2000-01-01')) return;
     const c = stripJunk(l).replace(/\s*[—–-]?\s*\bBRA\b.*$/, '').trim();
-    if ((c.match(/[a-zà-ú]/gi) || []).length >= 3) cur.push(c);
+    if ((c.match(/[a-zà-ú]/gi) || []).length >= 3) { if (!cur.length) y0 = y ? y.y - y.h / 2 : null; cur.push(c); }
+  });
+  const set = (x, b, force) => { if (!x.desc || force) x.desc = cleanDesc(b.name) || b.name; if (x.amount > 0 && !x.cat) x.cat = catFromText(x.desc) || b.bcat || null; b.used = true; };
+  // com posições: cada valor fica com o nome que está na mesma altura da tela (não escorrega se o leitor perder um valor)
+  const pos = ys && blocks.every(b => b.y0 != null && b.y1 != null) && items.every(x => ys[x.line]);
+  if (pos) {
+    for (const x of items) {
+      const y = ys[x.line].y;
+      const b = blocks.filter(b => !b.used && y >= b.y0 - 15 && y <= b.y1 + 15).sort((p, q) => Math.abs((p.y0 + p.y1) / 2 - y) - Math.abs((q.y0 + q.y1) / 2 - y))[0];
+      if (b) set(x, b, true);
+    }
+    return blocks.filter(b => !b.used && b.name.length > 3).map(b => cleanDesc(b.name) || b.name);
   }
   const n = Math.min(blocks.length, items.length);
-  for (let k = 0; k < n; k++) {
-    const x = items[k], b = blocks[k];
-    if (!x.desc) x.desc = cleanDesc(b.name) || b.name;
-    if (x.amount > 0 && !x.cat) x.cat = catFromText(x.desc) || b.bcat || null;
-  }
+  for (let k = 0; k < n; k++) set(items[k], blocks[k]);
+  return [];
 }
 // Lista em ordem de data (mais nova em cima): "1/12" entre 12/12 e 10/12 era "11/12" com um dígito perdido.
-function fixDays(items) {
-  for (let k = 1; k < items.length - 1; k++) {
-    const x = items[k], a = items[k - 1].date, nx = items.slice(k + 1).find(y => y.date && y.date !== x.date && y.date <= a), b = nx && nx.date;
+function fixDays(items, today) {
+  for (let k = 0; k < items.length - 1; k++) {
+    const x = items[k], a = k ? items[k - 1].date : today, nx = items.slice(k + 1).find(y => y.date && y.date !== x.date && y.date <= a), b = nx && nx.date;
     if (!a || !b || !x.date || a < b || (x.date <= a && x.date >= b)) continue;
     const d = +x.date.slice(8, 10); if (d > 3) continue;
     const c = x.date.slice(0, 8) + (d + 10); if (c <= a && c >= b) x.date = c;
@@ -285,21 +296,24 @@ function fixDays(items) {
 }
 
 // text: o que o leitor achou; ctx: { today, accounts }
-export function parseImageText(text, ctx) {
+export function parseImageText(text, ctx, boxes) {
   const raw = String(text || '').replace(/\r/g, '');
   const lines = raw.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  // altura de cada linha (se o leitor informou): procura a mesma linha na lista de posições
+  let ys = null;
+  if (boxes && boxes.length) { const used = new Set(); ys = lines.map(l => { const k = boxes.findIndex((b, j) => !used.has(j) && b.t === l); if (k < 0) return null; used.add(k); return boxes[k]; }); }
   // "-R" numa linha e "$ 30,00" na de baixo: junta
   for (let i = 0; i < lines.length - 1; i++) if (/^[-+–]?\s*R$/.test(lines[i]) && /\$\s*\d/.test(lines[i + 1])) {
-    lines[i + 1] = lines[i + 1].replace(/\$\s*(?=\d)/, (/^[-–]/.test(lines[i]) ? '-' : /^\+/.test(lines[i]) ? '+' : '') + 'R$ '); lines.splice(i, 1);
+    lines[i + 1] = lines[i + 1].replace(/\$\s*(?=\d)/, (/^[-–]/.test(lines[i]) ? '-' : /^\+/.test(lines[i]) ? '+' : '') + 'R$ '); lines.splice(i, 1); if (ys) ys.splice(i, 1);
   }
   const s = lines.join(' ');
   if (!RECEIPT.test(s) && lines.filter(l => MONEY.test(l)).length >= 2) {
     let L = lines.some(isHead) ? parseHeaderList(lines, ctx) : parseList(lines, ctx);
     if (L.items.length < 2) { const Z = zipColumns(lines, ctx); if (Z && Z.items.length > L.items.length) L = Z; }
-    if (L.items.length >= 2 && L.items.filter(x => !x.desc).length * 2 >= L.items.length) fillNames(lines, L.items);
-    fixDays(L.items);
+    if (L.items.length >= 2 && L.items.filter(x => !x.desc).length * 2 >= L.items.length) L.miss = fillNames(lines, L.items, ys);
+    fixDays(L.items, ctx.today);
     for (const x of L.items) if (x.px) { if (!/parcela/i.test(x.desc)) x.desc = (x.desc ? x.desc + ' - ' : '') + `Parcela 1/${x.px}`; delete x.px; }
-    if (L.items.length >= 2) return { kind: 'lista', items: L.items, cut: L.cut, paid: L.paid, acct: guessAcct(s, ctx.accounts || [], 'out') };
+    if (L.items.length >= 2) return { kind: 'lista', items: L.items, cut: L.cut, paid: L.paid, miss: L.miss || [], acct: guessAcct(s, ctx.accounts || [], 'out') };
   }
   const out = { kind: RECEIPT.test(s) ? 'nota' : 'aviso', type: 'out', amount: null, date: null, desc: '', cat: null, acct: null, inst: 1 };
 
