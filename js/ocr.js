@@ -20,6 +20,8 @@ function getWorker() {
       workerPath: BASE + 'worker.min.js', corePath: BASE, langPath: BASE + 'lang',
       logger: m => progress(m),
     }))
+    // modo "coluna de texto": mantém nome e valor na mesma linha em telas com valor à direita
+    .then(w => w.setParameters({ tessedit_pageseg_mode: '4' }).then(() => w))
     .catch(e => { worker = null; throw e; }));
 }
 
@@ -131,7 +133,10 @@ function leadDate(s, today) {
 }
 
 const NOTITEM = /limite|saldo|dispon[ií]vel|total|fatura atual|fatura fechada|\bfatura\b|pagamento m[ií]nimo|valor m[ií]nimo|vencimento|fechamento/i;
-const PAYMENT = /pagamento (recebido|efetuado|realizado|da fatura)|pagto fatura|pag fatura/i;
+const PAYMENT = /pagamento (recebido|efetuado|realizado|da fatura|on ?line)|pagto fatura|pag fatura/i;
+// rabiscos dos ícones no começo da linha: "ra", "&&", "63", "..«"
+const stripJunk = s => String(s || '').replace(/^(?:\s*(?:[^A-Za-zÀ-ú0-9\s]+|[a-z]{1,2}|\d{1,3})(?=\s))+\s*/, '').trim();
+const isUpperName = l => { const t = stripJunk(l), up = (t.match(/[A-ZÀ-Ý]/g) || []).length, all = (t.match(/[A-Za-zÀ-ú]/g) || []).length; return all >= 3 && up / all >= 0.7; };
 // Print com várias compras (histórico da Carteira, fatura no app do banco, várias notificações).
 function parseList(lines, ctx) {
   const items = []; let pending = null, paid = 0;
@@ -143,8 +148,14 @@ function parseList(lines, ctx) {
       const ld = leadDate(before, ctx.today);
       if (ld) before = before.slice(ld.len);
       if (PAYMENT.test(before)) { paid++; pending = null; return; }
-      let desc = cleanDesc(before);
-      if (!desc && !ld && i > 0 && !used.has(i - 1) && !lineDate(lines[i - 1], ctx.today) && !MONEY.test(lines[i - 1])) desc = cleanDesc(lines[i - 1]);
+      let desc = cleanDesc(stripJunk(before));
+      const prev = i > 0 ? lines[i - 1] : '';
+      if (!ld && prev && !used.has(i - 1) && !lineDate(prev, ctx.today) && !MONEY.test(prev) && !NOTITEM.test(prev) && !isHead(prev)) {
+        // nome da loja em duas linhas (ex.: "CASCOL COMBUSTIVEIS" / "BRASILIA BRA  -R$ 191,58")
+        if (!desc) desc = cleanDesc(prev);
+        else if (isUpperName(prev) && !BANKCAT[norm(prev).trim()] && norm(prev).trim() !== 'outros') { desc = cleanDesc(stripJunk(prev) + ' ' + stripJunk(before).replace(/^[A-Z]{1,2}\s+(?=[A-ZÀ-Ý]{3})/, '')); used.add(i - 1); }
+      }
+      desc = desc.replace(/\s+BRA$/, '');
       const ref = /\+\s*R|estorno|reembolso|devolu|cancelad/i.test(l);
       if (NOTITEM.test(before) || (!ld && i > 0 && NOTITEM.test(lines[i - 1]) && !desc)) { pending = null; return; }
       pending = { desc, amount: r2(val(m[1]) * (ref ? -1 : 1)), date: ld ? ld.date : null, cat: null, line: i };
@@ -153,14 +164,40 @@ function parseList(lines, ctx) {
       items.push(pending); used.add(i);
       return;
     }
+    if (pending && !pending.bcat) { const w = norm(l).replace(/\d{1,2}\/\d{1,2}(\/\d{2,4})?/g, '').replace(/[^a-z ]/g, '').trim(); if (BANKCAT[w]) pending.bcat = BANKCAT[w]; }
     if (pending && !pending.date) { const d = lineDate(l, ctx.today); if (d) { pending.date = d; used.add(i); } }
   });
   // sem data: só conta como "cortada" se estiver no fim do print
   let lastDated = -1; items.forEach((x, k) => { if (x.date) lastDated = k; });
   const cut = items.filter((x, k) => !x.date && k > lastDated).length;
   const out = items.filter(x => x.date && x.amount);
-  for (const x of out) x.cat = x.amount > 0 ? catFromText(x.desc) : null;
+  for (const x of out) { x.cat = x.amount > 0 ? (catFromText(x.desc) || x.bcat || null) : null; delete x.bcat; }
   return { items: out, cut, paid };
+}
+
+// O leitor às vezes separa as colunas: primeiro todos os nomes e datas, depois todos os valores.
+// Aí junta na ordem: 1º nome com 1º valor, 2º com 2º…
+const MONEY_ONLY = /^[^A-Za-z0-9]*[-+–]?\s*R\s?[$S§5]\s?-?[\d.,\s]+,\s?\d{2}[^A-Za-z0-9]*$/;
+function zipColumns(lines, ctx) {
+  const vals = lines.filter(l => MONEY_ONLY.test(l));
+  if (vals.length < 2 || lines.some(l => MONEY.test(l) && !MONEY_ONLY.test(l))) return null;
+  const rest = lines.filter(l => !MONEY_ONLY.test(l)), entries = [];
+  let group = [];
+  for (const l of rest) {
+    const d = lineDate(l, ctx.today);
+    if (d) { const g = group.filter(x => (x.match(/[a-zà-ú]/gi) || []).length >= 3 && !NOTITEM.test(x) && !/transa[cç][oõ]es|recentes|movimenta/i.test(x)); if (g.length) entries.push({ name: g.length >= 2 ? g[g.length - 2] : g[0], date: d }); group = []; }
+    else group.push(l);
+  }
+  const n = Math.min(entries.length, vals.length);
+  if (n < 2) return null;
+  const items = [];
+  for (let k = 0; k < n; k++) {
+    const m = vals[k].match(MONEY), ref = /\+\s*R/.test(vals[k]);
+    const desc = cleanDesc(entries[k].name) || entries[k].name;
+    if (PAYMENT.test(desc)) continue;
+    items.push({ desc, amount: r2(val(m[1]) * (ref ? -1 : 1)), date: entries[k].date, cat: ref ? null : catFromText(desc), line: k });
+  }
+  return { items, cut: Math.max(0, vals.length - n), paid: 0 };
 }
 
 // Fatura com a data como cabeçalho do grupo ("Quinta, 10 de dez") e a loja embaixo do valor (app do Inter).
@@ -204,9 +241,14 @@ function parseHeaderList(lines, ctx) {
 export function parseImageText(text, ctx) {
   const raw = String(text || '').replace(/\r/g, '');
   const lines = raw.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  // "-R" numa linha e "$ 30,00" na de baixo: junta
+  for (let i = 0; i < lines.length - 1; i++) if (/^[-+–]?\s*R$/.test(lines[i]) && /\$\s*\d/.test(lines[i + 1])) {
+    lines[i + 1] = lines[i + 1].replace(/\$\s*(?=\d)/, (/^[-–]/.test(lines[i]) ? '-' : /^\+/.test(lines[i]) ? '+' : '') + 'R$ '); lines.splice(i, 1);
+  }
   const s = lines.join(' ');
   if (!RECEIPT.test(s) && lines.filter(l => MONEY.test(l)).length >= 2) {
-    const L = lines.some(isHead) ? parseHeaderList(lines, ctx) : parseList(lines, ctx);
+    let L = lines.some(isHead) ? parseHeaderList(lines, ctx) : parseList(lines, ctx);
+    if (L.items.length < 2) { const Z = zipColumns(lines, ctx); if (Z && Z.items.length > L.items.length) L = Z; }
     if (L.items.length >= 2) return { kind: 'lista', items: L.items, cut: L.cut, paid: L.paid, acct: guessAcct(s, ctx.accounts || [], 'out') };
   }
   const out = { kind: RECEIPT.test(s) ? 'nota' : 'aviso', type: 'out', amount: null, date: null, desc: '', cat: null, acct: null, inst: 1 };
