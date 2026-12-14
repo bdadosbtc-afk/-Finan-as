@@ -90,7 +90,7 @@ function localStore() {
     kind: 'local',
     async start(onUser) { onUser({ email: 'local', uid: 'local', displayName: 'Modo local' }); },
     subscribe(onTx, onCfg) {
-      subs.push(o => { onTx(new Map((o.txs || []).map(t => [t.id, t])), { fromCache: false, pending: false }); onCfg(o.cfg ? normCfg(o.cfg) : null, false); });
+      subs.push(o => { onTx(new Map((o.txs || []).map(t => [t.id, t])), { fromCache: false, pending: false }); onCfg(o.cfg ? normCfg(o.cfg) : null, false); onLog((o.log || []).slice().sort((a, b) => b.ts - a.ts)); });
       setTimeout(emit, 0);
     },
     async batch(puts = [], dels = []) {
@@ -100,6 +100,7 @@ function localStore() {
       o.txs = [...m.values()]; save(o); emit();
     },
     async putCfg(c) { const o = load(); o.cfg = cleanObj(c); save(o); emit(); },
+    async putLog(e) { const o = load(); o.log = [...(o.log || []).filter(x => x.id !== e.id), cleanObj(e)].slice(-500); save(o); emit(); },
     async logout() { location.search = ''; },
   };
 }
@@ -135,6 +136,9 @@ function fireStore() {
       F.onSnapshot(F.doc(db, 'users', uid, 'meta', 'cfg'), d => {
         onCfg(d.exists() ? normCfg(d.data()) : null, d.metadata.fromCache);
       }, onErr);
+      F.onSnapshot(F.query(F.collection(db, 'users', uid, 'log'), F.orderBy('ts', 'desc'), F.limit(500)), snap => {
+        onLog(snap.docs.map(d => ({ ...d.data(), id: d.id })));
+      }, e => console.error(e));
     },
     async batch(puts = [], dels = []) {
       const ops = [...puts.map(t => ['p', t]), ...dels.map(id => ['d', id])];
@@ -148,6 +152,7 @@ function fireStore() {
       }
     },
     async putCfg(c) { F.setDoc(F.doc(db, 'users', uid, 'meta', 'cfg'), cleanObj(c)).catch(writeFail); },
+    async putLog(e) { F.setDoc(F.doc(db, 'users', uid, 'log', e.id), cleanObj(e)).catch(e => console.error(e)); },
     async logout() { await A.signOut(auth); location.reload(); },
   };
 }
@@ -157,6 +162,80 @@ const put = (...t) => store.batch(t, []);
 const del = (...ids) => store.batch([], ids);
 let cfgT;
 function saveCfg(now) { clearTimeout(cfgT); cfgT = setTimeout(() => store.putCfg(S.cfg), now ? 0 : 400); }
+
+/* ---------------- Histórico de ações: o que foi feito, com data e hora ---------------- */
+// Cada gravação (lançamentos ou configurações) vira uma ação. Gravações próximas (< 1,5 s) se juntam numa só.
+let logPend = null, logT, lastCfg = null, noLog = 0;
+const why = text => { if (!logPend) logPend = { lines: [], add: [], edit: [], del: [], plan: 0, cfg: [] }; logPend.why = logPend.why || text; };
+const txShort = t => `${t.desc || catOf(t)} · ${fmt(Math.abs(t.amount || 0))} · ${dBr(t.date)} · ${(acct(t.acct) || {}).name || '—'}`;
+const TX_F = [['amount', 'valor', v => fmt(Math.abs(v || 0))], ['date', 'data', v => v ? dBr(v) : '—'], ['desc', 'descrição', v => v || '—'], ['cat', 'categoria', v => v || '—'], ['acct', 'conta', v => (acct(v) || {}).name || v || '—'], ['type', 'tipo', v => TYPE_LABEL[v] || v], ['person', 'pessoa', v => v || '—']];
+function txDiff(a, b) { return TX_F.filter(([k]) => (a[k] ?? '') !== (b[k] ?? '')).map(([k, n, f]) => `${n}: ${f(a[k])} → ${f(b[k])}`); }
+function logTx(puts, dels) {
+  if (noLog) return;
+  why(null);
+  const L = logPend;
+  for (const t of puts) {
+    const o = S.txs.get(t.id);
+    if (!o) { if (t.planned) L.plan++; else L.add.push(t); continue; }
+    const d = txDiff(o, t); if (d.length) L.edit.push([o, t, d]);
+  }
+  for (const id of dels) { const o = S.txs.get(id); if (o) L.del.push(o); }
+  schedLog();
+}
+function cfgDiff(a, b) {
+  const out = [];
+  if (!a || !b) return out;
+  const A = a.accounts || [], B = b.accounts || [];
+  for (const x of B) { const y = A.find(z => z.id === x.id);
+    if (!y) out.push(`Criou ${acctLabel(x)}`);
+    else { if (y.name !== x.name) out.push(`Renomeou "${y.name}" → "${x.name}"`);
+      const ch = [['type', 'tipo'], ['closeDay', 'fechamento'], ['dueDay', 'vencimento'], ['limit', 'limite'], ['rateRot', 'juros rotativo'], ['rateParc', 'juros parcelamento']].filter(([k]) => (y[k] ?? null) !== (x[k] ?? null)).map(([k, n]) => `${n}: ${y[k] ?? '—'} → ${x[k] ?? '—'}`);
+      if (ch.length) out.push(`Alterou ${x.name}: ${ch.join(', ')}`); } }
+  for (const y of A) if (!B.find(z => z.id === y.id)) out.push(`Excluiu ${acctLabel(y)}`);
+  const ba = a.budgets || {}, bb = b.budgets || {};
+  for (const k of new Set([...Object.keys(ba), ...Object.keys(bb)])) if (ba[k] !== bb[k]) out.push(bb[k] == null ? `Tirou o limite de ${k}` : `Limite de ${k}: ${ba[k] == null ? 'sem limite' : fmt(ba[k])} → ${fmt(bb[k])}`);
+  for (const [k, n] of [['catsOut', 'de gasto'], ['catsIn', 'de receita']]) {
+    const ca = a[k] || (k === 'catsOut' ? DEF_OUT : DEF_IN), cb = b[k] || (k === 'catsOut' ? DEF_OUT : DEF_IN);
+    const rem = ca.filter(c => !cb.includes(c)), add = cb.filter(c => !ca.includes(c));
+    if (rem.length === 1 && add.length === 1 && ca.length === cb.length) out.push(`Renomeou a categoria ${n} "${rem[0]}" → "${add[0]}"`);
+    else { for (const c of add) out.push(`Criou a categoria ${n} "${c}"`); for (const c of rem) out.push(`Excluiu a categoria ${n} "${c}"`); }
+  }
+  const J = v => JSON.stringify(v ?? null);
+  if (J(a.cash) !== J(b.cash)) out.push(b.cash ? `Saldo atual: ${fmt(b.cash.value)}` : 'Apagou o saldo atual');
+  if (J(a.loans) !== J(b.loans)) out.push('Alterou financiamentos');
+  if (J(a.mesOrder) !== J(b.mesOrder) || J(a.mesHide) !== J(b.mesHide)) out.push('Mudou a ordem ou as seções da tela do mês');
+  if (J(a.groups) !== J(b.groups) && J(a.catsOut) === J(b.catsOut)) out.push('Alterou os grupos de categorias');
+  if (J(a.impSkip) !== J(b.impSkip)) for (const [id, due] of Object.entries(b.impSkip || {})) if ((a.impSkip || {})[id] !== due) out.push(`Dispensou o lembrete de importar a fatura ${(acct(id) || {}).name || ''} de ${dBr(due)}`);
+  return out;
+}
+function logCfg(c) {
+  const prev = lastCfg; lastCfg = cleanObj(c);
+  if (noLog || !prev) return;
+  const d = cfgDiff(prev, c); if (!d.length) return;
+  why(null); logPend.cfg.push(...d); schedLog();
+}
+function schedLog() { clearTimeout(logT); logT = setTimeout(flushLog, 1500); }
+function flushLog() {
+  const L = logPend; logPend = null; if (!L || !store.putLog) return;
+  const lines = [...L.cfg, ...L.add.map(t => 'Lançou: ' + txShort(t)), ...L.edit.map(([o, t, d]) => `Editou ${o.desc || catOf(o)}: ${d.join('; ')}`), ...L.del.map(t => 'Excluiu: ' + txShort(t))];
+  if (L.plan) lines.push(`${L.plan} ${L.plan === 1 ? 'parcela futura prevista' : 'parcelas futuras previstas'}`);
+  if (!lines.length) return;
+  let text = L.why;
+  if (!text) {
+    const one = lines.length === 1 || (lines.length === 2 && L.plan);
+    if (one && L.add.length === 1) text = 'Lançou ' + txShort(L.add[0]) + (L.plan ? ` (em ${L.add[0].inst ? L.add[0].inst.t + 'x' : 'parcelas'})` : '');
+    else if (one && L.edit.length === 1) text = `Editou ${L.edit[0][0].desc || catOf(L.edit[0][0])}: ${L.edit[0][2].join('; ')}`;
+    else if (one && L.del.length === 1) text = 'Excluiu ' + txShort(L.del[0]);
+    else if (L.cfg.length && !L.add.length && !L.edit.length && !L.del.length) text = L.cfg.length === 1 ? L.cfg[0] : L.cfg[0] + ` e mais ${L.cfg.length - 1}`;
+    else text = [L.add.length && `Lançou ${L.add.length}`, L.edit.length && `editou ${L.edit.length}`, L.del.length && `excluiu ${L.del.length}`, L.cfg.length && 'alterou configurações'].filter(Boolean).join(', ').replace(/^./, m => m.toUpperCase());
+  }
+  const ts = Date.now();
+  const e = { id: ts.toString(36) + Math.random().toString(36).slice(2, 6), ts, text, lines: lines.length > 1 || (L.why && lines[0] !== text) ? lines.slice(0, 80) : [] };
+  if (lines.length > 80) e.lines.push(`… e mais ${lines.length - 80}`);
+  store.putLog(e);
+}
+window.addEventListener('pagehide', () => { if (logPend) { clearTimeout(logT); flushLog(); } });
+function onLog(list) { S.log = list; if (S.view === 'hist') render(); }
 
 /* ---------------- Utilidades de UI ---------------- */
 function status(t) { $('#status').textContent = t; }
@@ -499,38 +578,27 @@ function txTable(list, dateKey = 'date') {
   return `<table class="stack"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria · conta</th><th class="num">Valor</th></tr></thead><tbody>${rows.map(t => `<tr class="tx${t.planned || t.projected ? ' plan' : ''}" data-id="${esc(t.id)}" tabindex="0"><td class="d">${dBr(t[dateKey] || t.date)}</td><td>${esc(t.desc || catOf(t))} ${txTags(t)}</td><td class="c">${esc(catOf(t))} · ${esc((acct(t.acct) || {}).name || '—')}</td><td class="num">${money(t)}</td></tr>`).join('')}</tbody></table>`;
 }
 
-/* ---------------- Histórico: o que foi lançado, do mais recente para o mais antigo ---------------- */
+/* ---------------- Histórico: ações feitas no app, da mais recente para a mais antiga ---------------- */
 function renderHist() {
-  const all = txArr.filter(t => !t.planned && !t.projected).sort((a, b) => (b.ts || 0) - (a.ts || 0) || b.date.localeCompare(a.date));
-  // importação de fatura/extrato vira um bloco só (mesma conta, lançados juntos)
-  const blocks = [];
-  for (const t of all) {
-    const last = blocks[blocks.length - 1];
-    if (t.src && last && last.imp && last.acct === t.acct && Math.abs((last.ts0 || 0) - (t.ts || 0)) < 60000) { last.list.push(t); continue; }
-    blocks.push(t.src ? { imp: true, acct: t.acct, ts0: t.ts || 0, list: [t] } : { t });
-  }
-  const lim = 60 + (S.hn || 0) * 60, shown = blocks.slice(0, lim);
-  const dayKey = ts => { if (!ts) return ''; const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-  const dayName = k => { if (!k) return 'Lançados antes do histórico'; const t = today();
+  const all = S.log || [];
+  const lim = 80 + (S.hn || 0) * 80, shown = all.slice(0, lim);
+  const dayKey = ts => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const dayName = k => { const t = today();
     if (k === t) return 'Hoje'; const d = new Date(k + 'T12:00:00'), td = new Date(t + 'T12:00:00'), diff = Math.round((td - d) / 864e5);
     if (diff === 1) return 'Ontem'; const w = d.toLocaleDateString('pt-BR', { weekday: 'long' }); return (diff < 7 ? cap(w) + ', ' : '') + dBrY(k); };
-  const hm = ts => ts ? new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
-  const how = t => t.via === 'img' ? ' · por imagem' : '';
-  const row = t => `<tr class="tx" data-id="${esc(t.id)}" tabindex="0"><td class="d">${hm(t.ts)}</td><td>${esc(t.desc || catOf(t))} ${txTags(t)}<br><small class="note">compra ${dBr(t.date)}${t.inst && t.inst.t > 1 ? ` · em ${t.inst.t}x` : ''}${how(t)}</small></td><td class="c">${esc(catOf(t))} · ${esc((acct(t.acct) || {}).name || '—')}</td><td class="num">${money(t)}</td></tr>`;
-  const head = `<table class="stack"><thead><tr><th>Hora</th><th>Descrição</th><th>Categoria · conta</th><th class="num">Valor</th></tr></thead><tbody>`;
-  let html = '', cur = null, buf = '';
-  const flush = () => { if (buf) html += head + buf + '</tbody></table>'; buf = ''; };
-  for (const b of shown) {
-    const k = dayKey(b.t ? b.t.ts : b.ts0);
-    if (k !== cur) { flush(); html += `<h3 class="askh">${esc(dayName(k))}</h3>`; cur = k; }
-    if (b.t) { buf += row(b.t); continue; }
-    flush();
-    const a = acct(b.acct) || {}, tot = b.list.reduce((s, t) => s + (t.type === 'in' || t.type === 'recv' ? 0 : t.amount), 0);
-    html += `<details class="hblk"><summary><span>${hm(b.ts0)}</span><span><b>Importação ${esc(a.name || '')}</b><br><small class="note">${b.list.length} lançamento${b.list.length > 1 ? 's' : ''} · toque para ver</small></span><span class="num">${fmt(tot)}</span></summary>${head}${b.list.sort((x, y) => y.date.localeCompare(x.date)).map(row).join('')}</tbody></table></details>`;
+  const hm = ts => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  let html = '', cur = null;
+  for (const e of shown) {
+    const k = dayKey(e.ts);
+    if (k !== cur) { if (cur) html += '</div>'; html += `<h3 class="askh">${esc(dayName(k))}</h3><div class="hlog">`; cur = k; }
+    const ls = e.lines || [];
+    html += ls.length
+      ? `<details class="hact"><summary><span class="d">${hm(e.ts)}</span><span>${esc(e.text)}<br><small class="note">${ls.length} ${ls.length === 1 ? 'detalhe' : 'detalhes'} · toque para ver</small></span></summary><ul>${ls.map(l => `<li>${esc(l)}</li>`).join('')}</ul></details>`
+      : `<div class="hact"><span class="d">${hm(e.ts)}</span><span>${esc(e.text)}</span></div>`;
   }
-  flush();
-  $('#hero').innerHTML = `<h1>Histórico</h1><p class="sub">O que foi lançado, do mais recente para o mais antigo. Toque para editar.</p>`;
-  $('#main').innerHTML = all.length ? html + (blocks.length > lim ? `<div class="tools" style="margin-top:14px"><button data-act="histmore">Mostrar mais</button></div>` : '') : '<div class="empty">Nenhum lançamento ainda.</div>';
+  if (cur) html += '</div>';
+  $('#hero').innerHTML = `<h1>Histórico</h1><p class="sub">O que foi feito no app, com data e hora, do mais recente para o mais antigo.</p>`;
+  $('#main').innerHTML = all.length ? html + (all.length > lim ? `<div class="tools" style="margin-top:14px"><button data-act="histmore">Mostrar mais</button></div>` : '') : '<div class="empty">Nenhuma ação registrada ainda. A partir de agora, tudo o que você lançar, editar, excluir, importar ou mudar nas configurações aparece aqui, com data e hora.</div>';
 }
 
 function renderMes() {
@@ -926,6 +994,7 @@ function renameCat(k, old, inp) {
   if (name === old) return;
   const err = catNameErr(k, name, old);
   if (err) { toast(err); inp.value = old; return; }
+  why(`Renomeou a categoria "${old}" → "${name}"`);
   const n = moveCat(k, old, name, false);
   toast(`"${old}" agora é "${name}"` + (n ? ` (${n} lançamentos)` : '')); render();
 }
@@ -943,6 +1012,7 @@ function askDelCat(k, name) {
 }
 function doDelCat(k, name, to) {
   if (!to || to === name || !catList(k).includes(to)) to = resolveCat('Outros', catList(k).filter(c => c !== name));
+  why(`Excluiu a categoria "${name}" (lançamentos foram para ${to})`);
   const n = moveCat(k, name, to, true);
   $('#det').close(); toast(`Categoria "${name}" excluída` + (n ? `; ${n === 1 ? '1 lançamento foi' : n + ' lançamentos foram'} para ${to}` : '')); render();
 }
@@ -961,6 +1031,7 @@ function doDelAcct(id, to) {
   if (mine.length && !dest) return;
   const puts = mine.map(t => { const x = { ...t, acct: dest.id }; if (!t.src || C.isCard(dest) !== C.isCard(acct(id))) x.payDate = C.dueFor(dest, t.date); return x; });
   for (const t of txArr) if (t.target && t.target.acct === id && t.acct !== id) puts.push({ ...t, target: C.isCard(dest || {}) ? { ...t.target, acct: dest.id } : { kind: '?' } });
+  why(`Excluiu ${acctLabel(acct(id))}` + (mine.length ? ` (${mine.length} lançamentos foram para ${dest.name})` : ''));
   S.cfg.accounts = accts().filter(a => a.id !== id);
   if (S.cfg.balances) delete S.cfg.balances[id];
   store.putCfg(S.cfg);
@@ -1153,6 +1224,7 @@ function doImport() {
     const bank = (accts().find(x => x.type === 'bank') || accts()[0]).id;
     puts.push({ id: 'p_' + C.hash(a.id + '|' + f.due), type: 'pay', amount: f.prepaid.amount, date: f.prepaid.date, payDate: f.prepaid.date, acct: bank, desc: 'Adiantamento da fatura ' + a.name + ' de ' + dBr(f.due), target: { kind: 'fatura', acct: a.id, due: f.due }, src: 'fatura', ts: Date.now() });
   }
+  why(f.statement ? `Importou o extrato ${a.name}` : `Importou a fatura ${a.name} (vencimento ${dBr(f.due)})`);
   store.batch(puts, dels);
   if (f.statement && !a.bank) { S.cfg.accounts = accts().map(x => x.id === a.id ? { ...x, bank: f.bank } : x); learned = true; }
   if (f.balance) {
@@ -1204,7 +1276,7 @@ function importCsv() {
     t.payDate = C.dueFor(acct(t.acct), d);
     puts.push(t); ok++;
   }
-  if (puts.length) store.batch(puts, []);
+  if (puts.length) { why(`Importou planilha (${puts.length} lançamentos)`); store.batch(puts, []); }
   $('#csvMsg').textContent = `${ok} importados${bad ? `, ${bad} linhas ignoradas` : ''}.`;
   if (ok) $('#csvTxt').value = '';
 }
@@ -1290,7 +1362,7 @@ $('#fFile').addEventListener('change', async () => {
 });
 $('#fDel').addEventListener('click', () => {
   const t = F.editing; if (!t) return;
-  del(t.id); dlg.close(); toast('Lançamento excluído', () => put(t));
+  del(t.id); dlg.close(); toast('Lançamento excluído', () => { why('Desfez a exclusão de ' + txShort(t)); put(t); });
 });
 $('#form').addEventListener('submit', e => {
   e.preventDefault();
@@ -1394,6 +1466,8 @@ $('#detB').addEventListener('click', e => {
   const moved = I.items.filter(x => x.ok && x.other && x.dup).map(x => ({ ...x.dup, acct: a.id, payDate: C.dueFor(a, x.dup.date) }));
   puts.push(...moved);
   if (!puts.length) return;
+  const nn0 = puts.length - moved.length;
+  why([nn0 ? `Lançou ${nn0} ${nn0 === 1 ? 'compra' : 'compras'} por print no ${a.name}` : '', moved.length ? `moveu ${moved.length} de outro cartão para o ${a.name}` : ''].filter(Boolean).join(' e ').replace(/^./, m => m.toUpperCase()));
   if (S.cfg.ilAcct !== a.id) { S.cfg.ilAcct = a.id; store.putCfg(S.cfg); }
   store.batch(puts, []);
   S.il = null; $('#det').close();
@@ -1433,7 +1507,7 @@ document.addEventListener('click', e => {
   if (el.dataset.id) {
     const t = S.txs.get(el.dataset.id); if (!t) return;
     if ($('#det').open) $('#det').close();
-    if (t.type === 'pay') { if (confirm('Excluir este adiantamento de fatura?')) { del(t.id); toast('Excluído', () => put(t)); } return; }
+    if (t.type === 'pay') { if (confirm('Excluir este adiantamento de fatura?')) { del(t.id); toast('Excluído', () => { why('Desfez a exclusão de ' + txShort(t)); put(t); }); } return; }
     openForm(t); return;
   }
   if (el.dataset.edit) { const t = S.txs.get(el.dataset.edit); if (t) openForm(t); return; }
@@ -1456,6 +1530,7 @@ document.addEventListener('click', e => {
   else if (act === 'pw') openPdf($('#pw').value);
   else if (act === 'fixed') {
     const ym = curYm(), fx = pendingFixed(ym);
+    why(`Lançou ${fx.length} fixos de ${mName(ym)}`);
     store.batch(fx.map(f => { const d = C.dayIn(ym, +f.date.slice(8, 10)); return { ...f, id: newId(), date: d, payDate: C.dueFor(acct(f.acct), d), series: f.series || f.id, ts: Date.now(), src: undefined }; }), []);
     toast(fx.length + ' fixos lançados');
   }
@@ -1533,8 +1608,9 @@ function migrateVeic() {
   for (const k of ['Carro/Moto', 'Manutenção']) if (budgets[k]) { budgets['Veículo'] = (budgets['Veículo'] || 0) + budgets[k]; delete budgets[k]; }
   for (const k of ['Financiamento do veículo', 'Documentos e seguro']) delete budgets[k];
   S.cfg = { ...S.cfg, rules, budgets, migVeic: true, migVeic3: true };
-  store.putCfg(S.cfg);
+  noLog++; store.putCfg(S.cfg);
   if (puts.length) store.batch(puts);
+  noLog--;
 }
 function onTx(map, meta) {
   S.txs = map; S.txLive = !meta.fromCache; setTimeout(migrateVeic, 0);
@@ -1544,7 +1620,7 @@ function onTx(map, meta) {
 }
 function onCfg(c, fromCache) {
   if (!fromCache) { S.cfgLive = true; setTimeout(migrateVeic, 0); }
-  if (c) { S.cfg = c; }
+  if (c) { S.cfg = c; lastCfg = cleanObj(c); }
   else if (!fromCache) { S.cfg = normCfg(null); store.putCfg(S.cfg); }
   else if (!S.cfg) S.cfg = normCfg(null);
   S.ready = true; render();
@@ -1564,6 +1640,9 @@ window.addEventListener('offline', () => status('Sem internet · salvo no aparel
 
 S.cur = today().slice(0, 7);
 store = new URLSearchParams(location.search).has('local') ? localStore() : fireStore();
+{ const b = store.batch, c = store.putCfg;
+  store.batch = (puts = [], dels = []) => { logTx(puts, dels); return b(puts, dels); };
+  store.putCfg = cfg => { logCfg(cfg); return c(cfg); }; }
 let started = false;
 store.start(u => {
   S.user = u;
