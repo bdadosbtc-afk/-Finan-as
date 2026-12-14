@@ -1093,7 +1093,7 @@ function buildImportItems() {
     // fatura: mesmo vencimento; extrato: até 3 dias de diferença. Cada lançamento manual casa com uma linha só.
     let manual = null;
     if (!existing) {
-      const cands = txArr.filter(t => t.acct === acctId && !t.src && !used.has(t.id) && isIn(t) === (it.amount < 0) && Math.abs(Math.abs(t.amount) - Math.abs(it.amount)) < 0.005
+      const cands = txArr.filter(t => t.acct === acctId && !t.src && !used.has(t.id) && isIn(t) === (it.amount < 0) && Math.abs(Math.abs(t.amount) - Math.abs(it.amount)) < (t.planned && t.inst ? 0.025 : 0.005)
         && (f.due ? t.payDate === f.due : days(t.payDate || t.date, it.date) <= 3));
       cands.sort((a, b) => f.due ? days(a.date, it.date) - days(b.date, it.date) : days(a.payDate || a.date, it.date) - days(b.payDate || b.date, it.date));
       manual = cands[0] || null;
@@ -1203,7 +1203,12 @@ function doImport() {
     }
     const t = txFromChoice(base, ch, it.person);
     puts.push(t);
-    if (it.replace) dels.push(it.replace);
+    if (it.replace) {
+      dels.push(it.replace);
+      // parcelada lançada à mão ou por print: a fatura cria as próximas previstas dela, então tira as antigas
+      const m = S.txs.get(it.replace);
+      if (m && m.inst && m.inst.g && it.inst && !it.cancelled) for (const x of txArr) if (x.planned && !x.src && x.inst && x.inst.g === m.inst.g && x.inst.n > it.inst[0]) dels.push(x.id);
+    }
     // parcelas futuras previstas
     if (it.inst && !it.cancelled) {
       // fatura mais antiga que uma já importada: só completa o que falta, não mexe nas previstas da mais nova
@@ -1409,6 +1414,20 @@ $('#form').addEventListener('submit', e => {
 });
 
 /* ---------------- Várias compras num print ---------------- */
+const parcOf = x => { const m = String(x.parc || '').match(/^(\d+)\/(\d+)$/); return m && +m[2] > 1 && +m[1] < +m[2] ? [+m[1], +m[2]] : null; };
+// compra parcelada vista no print: a parcela do print + as próximas como previstas (a importação da fatura troca pelas reais)
+function ilInst(x, t, a) {
+  const p = parcOf(x); if (!p || !C.isCard(a)) return [t];
+  const [n, tt] = p, g = C.hash(t.id);
+  t = { ...t, desc: String(t.desc || '').replace(/\s*-?\s*parcela\s*\d+\s*\/\s*\d+\s*$/i, '') };
+  const out = [{ ...t, inst: { n, t: tt, g } }];
+  for (let k = n + 1; k <= tt; k++) {
+    const d = C.dayIn(C.addMonths(t.date.slice(0, 7), k - n), +t.date.slice(8, 10)), pd = C.dueFor(a, d);
+    if (txArr.some(y => y.acct === a.id && y.payDate === pd && y.inst && y.inst.t === tt && Math.abs(y.amount - t.amount) < 0.025)) continue;
+    out.push({ ...t, id: t.id + '_' + k, date: d, payDate: pd, inst: { n: k, t: tt, g }, planned: true });
+  }
+  return out;
+}
 function openImgList(r) {
   const rules = S.cfg.rules || {};
   const cardId = r.acct || (acct(S.cfg.ilAcct) ? S.cfg.ilAcct : (accts().find(C.isCard) || accts()[0]).id);
@@ -1442,7 +1461,7 @@ function renderImgList(first) {
   const selName = (acct(I.acct) || {}).name || '';
   const body = `<label>Conta ou cartão<select id="ilAcct">${accts().map(a => `<option value="${esc(a.id)}"${a.id === I.acct ? ' selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select></label>
     <p class="note">Achei ${I.items.length} compras. Confira as datas: "Ontem", "Sábado" etc. foram contadas a partir de hoje.${I.cut ? ` ${I.cut === 1 ? '1 compra cortada ou sem data no print ficou de fora' : I.cut + ' compras cortadas ou sem data no print ficaram de fora'}.` : ''}${I.paid ? ` ${I.paid === 1 ? '1 pagamento de fatura foi ignorado' : I.paid + ' pagamentos de fatura foram ignorados'} (não é gasto).` : ''}</p>
-    ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span class="vl">${fmt(x.amount)}${x.amount < 0 ? ' (estorno)' : ''}${x.dup ? `<br><small>${x.other ? `Já lançada no ${esc((acct(x.dup.acct) || {}).name || '?')} (${esc(x.dup.desc || 'sem descrição')}). ${x.ok ? `Vai ser movida para o ${esc(selName)}.` : 'Desmarcada: fica onde está.'}` : x.exact ? `Parece já lançada: ${esc(x.dup.desc || 'sem descrição')}` : `Tem uma parecida em ${dBr(x.dup.date)} (${esc(x.dup.desc || 'sem descrição')}), confira`}</small>` : ''}</span></label>
+    ${I.items.map((x, i) => `<div class="il${x.ok ? '' : ' off'}"><label class="chk"><input type="checkbox" data-il="${i}"${x.ok ? ' checked' : ''}><span class="vl">${fmt(x.amount)}${x.amount < 0 ? ' (estorno)' : ''}${parcOf(x) && !x.dup && C.isCard(acct(I.acct) || {}) ? `<br><small>Parcela ${parcOf(x)[0]} de ${parcOf(x)[1]}: ${parcOf(x)[1] - parcOf(x)[0] === 1 ? 'a última também vai' : `as próximas ${parcOf(x)[1] - parcOf(x)[0]} também vão`} como previstas</small>` : ''}${x.dup ? `<br><small>${x.other ? `Já lançada no ${esc((acct(x.dup.acct) || {}).name || '?')} (${esc(x.dup.desc || 'sem descrição')}). ${x.ok ? `Vai ser movida para o ${esc(selName)}.` : 'Desmarcada: fica onde está.'}` : x.exact ? `Parece já lançada: ${esc(x.dup.desc || 'sem descrição')}` : `Tem uma parecida em ${dBr(x.dup.date)} (${esc(x.dup.desc || 'sem descrição')}), confira`}</small>` : ''}</span></label>
       <div class="g"><input data-ilt="${i}" value="${esc(x.desc)}" placeholder="Descrição" maxlength="80" aria-label="Descrição" style="grid-column:1/-1"><input type="date" data-ild="${i}" value="${x.date}" aria-label="Data"><select data-ilc="${i}" aria-label="Categoria">${catsOut().map(c => `<option${c === x.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div></div>`).join('')}
     <button class="go" id="ilSave" style="width:100%;margin-top:14px"${n || mv ? '' : ' disabled'}>${[n ? `Lançar ${n} ${n === 1 ? 'compra' : 'compras'}` : '', mv ? `${n ? 'mover' : 'Mover'} ${mv} para o ${esc(selName)}` : ''].filter(Boolean).join(' e ') || 'Nenhuma marcada'}</button>`;
   S.detKey = null; S.detBack = null;
@@ -1461,16 +1480,16 @@ $('#detB').addEventListener('change', e => {
 $('#detB').addEventListener('click', e => {
   if (e.target.id !== 'ilSave' || !S.il) return;
   const I = S.il, a = acct(I.acct), now = Date.now();
-  const puts = I.items.filter(x => x.ok && !x.other).map((x, k) => ({ id: newId() + k, type: 'out', amount: x.amount, date: x.date, desc: x.desc, acct: a.id, cat: x.cat, ts: now + k, via: 'img', payDate: C.dueFor(a, x.date) }));
+  const puts = I.items.filter(x => x.ok && !x.other).flatMap((x, k) => ilInst(x, { id: newId() + k, type: 'out', amount: x.amount, date: x.date, desc: x.desc, acct: a.id, cat: x.cat, ts: now + k, via: 'img', payDate: C.dueFor(a, x.date) }, a));
   const moved = I.items.filter(x => x.ok && x.other && x.dup).map(x => ({ ...x.dup, acct: a.id, payDate: C.dueFor(a, x.dup.date) }));
   puts.push(...moved);
   if (!puts.length) return;
-  const nn0 = puts.length - moved.length;
+  const nn0 = puts.filter(t => !t.planned).length - moved.length;
   why([nn0 ? `Lançou ${nn0} ${nn0 === 1 ? 'compra' : 'compras'} por print no ${a.name}` : '', moved.length ? `moveu ${moved.length} de outro cartão para o ${a.name}` : ''].filter(Boolean).join(' e ').replace(/^./, m => m.toUpperCase()));
   if (S.cfg.ilAcct !== a.id) { S.cfg.ilAcct = a.id; store.putCfg(S.cfg); }
   store.batch(puts, []);
   S.il = null; $('#det').close();
-  const nn = puts.length - moved.length;
+  const nn = puts.filter(t => !t.planned).length - moved.length;
   toast([nn ? `Lançadas ${nn} ${nn === 1 ? 'compra' : 'compras'}` : '', moved.length ? `${moved.length} ${moved.length === 1 ? 'movida' : 'movidas'} para o ${a.name}` : ''].filter(Boolean).join(' e '));
 });
 
