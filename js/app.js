@@ -531,13 +531,12 @@ $('#det').addEventListener('click', e => { if (e.target.id === 'det') $('#det').
 /* ---------------- Telas ---------------- */
 function setHeader() {
   const v = S.view, ym = curYm();
-  $('#monthNav').hidden = !(v === 'mes' || v === 'ano');
-  $('#modeSeg').hidden = !(v === 'mes' || v === 'ano');
-  $('#period').textContent = v === 'ano' ? ym.slice(0, 4) : cap(mName(ym)) + ' ' + ym.slice(0, 4);
-  document.querySelectorAll('#modeSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === S.mode));
+  $('#monthNav').hidden = v !== 'mes';
+  $('#now').hidden = ym === today().slice(0, 7);
+  $('#period').textContent = cap(mName(ym)) + (ym.slice(0, 4) === today().slice(0, 4) ? '' : ' ' + ym.slice(0, 4));
   document.querySelectorAll('#tabs a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + v) || a.setAttribute('aria-current', a.getAttribute('href') === '#' + v ? 'page' : 'false'));
   document.querySelectorAll('#tabs a').forEach(a => { if (a.getAttribute('href') === '#' + v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  $('#add').hidden = v === 'mais' || !!S.imp;
+  $('#add').hidden = v === 'mais' || v === 'hist' || !!S.imp;
 }
 
 function render() {
@@ -546,7 +545,7 @@ function render() {
   setHeader();
   drawFn = null;
   if (S.imp) return renderImport();
-  ({ mes: renderMes, ano: renderAno, proximos: renderProx, dividas: renderDiv, hist: renderHist, mais: renderMais }[S.view] || renderMes)();
+  ({ mes: renderMes, fat: renderFat, hist: renderHist, mais: renderMais }[S.view] || renderMes)();
 }
 
 function filterList(list) {
@@ -601,87 +600,36 @@ function renderHist() {
   $('#main').innerHTML = all.length ? html + (all.length > lim ? `<div class="tools" style="margin-top:14px"><button data-act="histmore">Mostrar mais</button></div>` : '') : '<div class="empty">Nenhuma ação registrada ainda. A partir de agora, tudo o que você lançar, editar, excluir, importar ou mudar nas configurações aparece aqui, com data e hora.</div>';
 }
 
+function itemsHtml(list) {
+  if (!list.length) return '<div class="empty">Nada lançado neste mês ainda. Toque no + para lançar.</div>';
+  const rows = list.slice().sort((a, b) => b.date.localeCompare(a.date) || (b.ts || 0) - (a.ts || 0));
+  return `<div class="its">${rows.map(t => {
+    const a = acct(t.acct), extra = [dBr(t.date), a ? a.name : '', t.inst ? `parcela ${t.inst.n}/${t.inst.t}` : '', t.planned || t.projected ? 'previsto' : '', t.type === 'third' ? 'de ' + (t.person || 'outra pessoa') : '', t.type === 'roll' ? 'rolagem' : '', t.type === 'out' && t.amount < 0 ? 'estorno' : ''].filter(Boolean).join(' · ');
+    return `<div class="it${t.planned || t.projected ? ' plan' : ''}" data-id="${esc(t.id)}" role="button" tabindex="0"><div><b>${esc(t.desc || catOf(t))}</b><small>${esc(extra)}</small></div>${money(t, false)}</div>`;
+  }).join('')}</div>`;
+}
 function renderMes() {
   const ym = curYm(), mn = mName(ym);
-  if (S.mode === 'comp') {
-    const s = C.compMonth(txFor(ym), ym), list = s.list;
-    const p = C.compMonth(txArr, C.addMonths(ym, -1));
-    const g = {};
-    for (const t of list) { if (S.fa && t.acct !== S.fa) continue; const e = C.effect(t); if (t.type === 'out') g[t.cat || 'Outros'] = (g[t.cat || 'Outros'] || 0) + e.exp; else if (t.type === 'roll' && e.fee) g['Juros, taxas e impostos'] = (g['Juros, taxas e impostos'] || 0) + e.fee; }
-    const top = Object.entries(g).sort((a, b) => b[1] - a[1])[0];
-    $('#hero').innerHTML = `${askBox()}<h1>${!list.length ? `Nenhum lançamento em ${mn} ainda` : s.net >= 0 ? `Sobraram ${fmt(s.net)} em ${mn}` : `Faltaram ${fmt(-s.net)} em ${mn}`}</h1>
-      <p class="sub">${top && s.exp > 0 ? `Maior gasto: ${esc(top[0])}, ${fmt(top[1])} (${Math.round(top[1] / s.exp * 100)}% dos seus gastos).` : 'Visão por data da compra: mostra onde o dinheiro foi.'}</p>
-      <div class="figs">
-        <div class="fg" data-fig="c-inc" role="button" tabindex="0"><span>Entradas</span><div class="big">${fmt(s.inc)}</div><small>receitas do mês</small></div>
-        <div class="fg" data-fig="c-exp" role="button" tabindex="0"><span>Meus gastos</span><div class="big">${fmt(s.exp)}</div><small>${p.exp && p.list.filter(t => t.type === 'out').length >= 10 ? (s.exp >= p.exp ? '+' : '−') + Math.abs(Math.round((s.exp / p.exp - 1) * 100)) + '% que em ' + mName(C.addMonths(ym, -1)) : 'sem terceiros nem rolagem'}</small></div>
-        <div class="fg" data-fig="c-net" role="button" tabindex="0"><span>${s.net >= 0 ? 'Sobrou' : 'Faltou'}</span><div class="big">${fmt(Math.abs(s.net))}</div><small>${!s.inc ? 'sem receitas no mês' : s.net >= 0 ? 'guardou ' + Math.round(s.net / s.inc * 100) + '% da renda' : 'gastou ' + Math.round(-s.net / s.inc * 100) + '% a mais que a renda'}</small></div>
-        <div class="fg" data-fig="c-fora" role="button" tabindex="0"><span>Fora dos seus gastos</span><div class="big">${fmt(s.roll + s.third)}</div><small>rolagem ${fmt0(s.roll)} · terceiros ${fmt0(s.third)}</small></div>
-      </div>
-      <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Saldo do mês dia a dia"></svg></div>
-      <div class="leg"><span><i style="background:var(--bink)"></i>Saldo do mês, dia a dia</span><span><i style="background:var(--acc)"></i>Gastos do dia</span></div>`;
-    const names = [...new Set([...Object.keys(g), ...vehCats(), ...Object.keys(S.cfg.budgets).filter(k => S.cfg.budgets[k] > 0 && catsOut().includes(k))])].filter(n => !catGroups()[n]).sort((a, b) => (g[b] || 0) - (g[a] || 0));
-    const thL = list.filter(t => t.type === 'third' && (!S.fa || t.acct === S.fa)), thV = sumAmt(thL);
-    const grpT = Object.values(catGroups()).map(v => v.reduce((a, c) => a + (g[c] || 0), 0));
-    const mx = Math.max(1, thV, ...grpT, ...names.map(n => Math.max(g[n] || 0, S.cfg.budgets[n] || 0)));
-    const bar = v => `<div class="mt"><i style="width:${Math.max(0, v / mx * 100).toFixed(1)}%"></i></div>`;
-    const catRow = (n, v = g[n] || 0, extra = '') => { const b = S.cfg.budgets[n] || 0, over = b && v > b, w = Math.max(0, b ? Math.min(100, v / b * 100) : v / mx * 100);
-        return `<div class="row${over ? ' over' : ''}${S.fc === n ? ' sel' : ''}"><button class="link" data-cat="${esc(n)}">${esc(n)}</button><span class="vl">${b ? `${fmt(v)} de ${fmt(b)}` : fmt(v)}</span><div class="mt"><i style="width:${w.toFixed(1)}%"></i></div>${extra}<div class="bd">Limite <input data-bud="${esc(n)}" inputmode="decimal" placeholder="sem limite" value="${b ? esc(b.toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" aria-label="Limite de ${esc(n)}"><span>${b ? (over ? 'passou ' + fmt(v - b) : 'restam ' + fmt(b - v)) : ''}</span></div></div>`; }
-    const inGrp = new Set(Object.values(catGroups()).flat());
-    const fix = pendingFixed(ym);
-    const B = {
-      cal: () => calHtml(list, ym),
-      acct: () => acctSpendHtml(list),
-      cat: () => `<section>${filterBar()}<h2>Gastos por categoria${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
-      <p class="note" style="margin-top:-6px">Toque no nome da categoria para ver só os lançamentos dela. Limite mensal é opcional; se passar, a barra fica vermelha.</p>
-      ${(() => {
-        const rows = Object.entries(catGroups()).map(([k, v]) => ({ n: k, v: v.reduce((a, c) => a + (g[c] || 0), 0), grp: v }))
-          .concat(names.filter(n => !inGrp.has(n)).map(n => ({ n, v: g[n] || 0 }))).sort((a, b) => b.v - a.v);
-        const html = rows.map(r => r.grp ? catRow(r.n, r.v, `<div class="parts">${r.grp.filter(c => g[c]).sort((a, b) => g[b] - g[a]).map(c => `<button class="link" data-cat="${esc(c)}">${esc(c)}</button> ${fmt(g[c])}`).join(' · ') || '<span>nada neste mês</span>'}</div>`) : catRow(r.n)).join('');
-        return html || '<div class="empty">Seus gastos do mês aparecem aqui por categoria.</div>';
-      })()}
-      ${(() => { const th = thL, v = thV; return v ? `<div class="row${S.fc === 'Gastos de terceiros' ? ' sel' : ''}"><button class="link" data-cat="Gastos de terceiros">Gastos de terceiros</button><span class="vl">${fmt(v)}</span>${bar(v).replace('<i ', '<i class="th" ')}<div class="bd"><span>No seu cartão, mas não entra nos seus gastos (${[...new Set(th.map(t => t.person).filter(Boolean))].map(esc).join(', ') || 'sem nome'})</span></div></div>` : ''; })()}
-      </section>`,
-      res: () => `<section><h2>Resumo</h2>
-        ${detLink('Receitas', s.inc, 'pos', 'c-inc')}
-        ${(() => { const ls = list.filter(t => !S.fa || t.acct === S.fa); const est = C.r2(-ls.filter(t => t.type === 'out' && t.amount < 0).reduce((x, t) => x + t.amount, 0)); const gross = C.r2(ls.filter(t => t.type === 'out' && t.amount > 0).reduce((x, t) => x + t.amount, 0));
-          return est ? detLink('Compras e contas', gross, 'neg', 'r-gross') + detLink('− Estornos (dinheiro devolvido)', est, 'pos', 'r-est') + detLink('<b>= Meus gastos</b>', C.r2(gross - est), 'neg', 'r-exp') : detLink('<b>Meus gastos</b>', gross, 'neg', 'r-exp'); })()}
-        ${detLink('Custo de rolagem (taxas)', s.fee, 'neg', 'r-fee')}
-        ${detLink('Dívida rolada (não é gasto novo)', s.roll, '', 'r-roll')}
-        ${detLink('Gastos de terceiros no seu cartão', s.third, '', 'r-third')}
-        ${detLink('Recebido de terceiros', s.recv, '', 'r-recv')}
-        <p class="note">Quer saber quanto sai da conta e quando? Toque em <b>Por pagamento</b> lá em cima.</p>
-        <div class="tools"><button data-act="pdf">Importar fatura (PDF)</button></div>
-      </section>`,
-      list: () => `<section><h2>Lançamentos de ${mn}</h2>
-      ${fix.length ? `<div class="fixbar"><span>${fix.length} fixo${fix.length > 1 ? 's' : ''} de ${mName(C.addMonths(ym, -1))} ainda não lançado${fix.length > 1 ? 's' : ''} neste mês (${esc(fix.slice(0, 3).map(t => t.desc || t.cat).join(', '))}${fix.length > 3 ? '…' : ''}).</span><button data-act="fixed">Lançar fixos</button></div>` : ''}
-      ${filterTools()}
-      <div id="list">${listHtml(list, 'date')}</div></section>`
-    };
-    $('#main').innerHTML = alertsHtml() + mesBlocks(B);
-    chart(() => daily($('#chart'), list, ym));
-  } else {
-    const c = C.cashMonth(txFor(ym), accts(), ym);
-    $('#hero').innerHTML = `${askBox()}<h1>${c.out || c.inTotal ? (c.net >= 0 ? `Sobram ${fmt(c.net)} na conta em ${mn}` : `Faltam ${fmt(-c.net)} na conta em ${mn}`) : `Nada entra nem sai em ${mn} ainda`}</h1>
-      <p class="sub">Visão por pagamento: cada compra no cartão aparece no mês em que a fatura vence.</p>
-      <div class="figs">
-        <div class="fg" data-fig="k-in" role="button" tabindex="0"><span>Entra na conta</span><div class="big">${fmt(c.inTotal)}</div><small>${c.recv ? `receitas ${fmt0(c.inflow)} · de terceiros ${fmt0(c.recv)}` : 'receitas do mês'}</small></div>
-        <div class="fg" data-fig="k-out" role="button" tabindex="0"><span>Sai da conta</span><div class="big">${fmt(c.out)}</div><small>faturas + débito/Pix</small></div>
-        <div class="fg" data-fig="k-net" role="button" tabindex="0"><span>${c.net >= 0 ? 'Sobra' : 'Falta'}</span><div class="big">${fmt(Math.abs(c.net))}</div><small>entra − sai</small></div>
-        <div class="fg" data-fig="k-fat" role="button" tabindex="0"><span>Faturas</span><div class="big">${fmt(c.outFat)}</div><small>${c.faturas.length} vencendo no mês</small></div>
-      </div>`;
-    S.cash = c;
-    $('#main').innerHTML = `${alertsHtml(['bills', 'imp'])}${cashAcctHtml(c)}${filterBar()}
-      <div class="grid"><section><h2>Faturas que vencem em ${mn}</h2>
-      <p class="note" style="margin-top:-6px">Toque numa fatura para ver as compras dela.</p>
-      ${c.faturas.length ? c.faturas.map(f => `<div class="card bill" data-bill="${esc(f.acct + '|' + f.due)}" role="button" tabindex="0" style="margin-bottom:12px"><div class="row" style="border:0;padding-top:0"><b>${esc(f.name)} · vence ${dBr(f.due)} ›</b><span class="vl neg"><b>${fmt(f.cash)}</b></span></div>
-        <div class="note">Total da fatura ${fmt(f.total)}${f.rolled > 0 ? ` · ${fmt(f.rolled)} já pagos com rolagem` : ''}${f.paid > 0 ? ` · ${fmt(f.paid)} adiantados` : ''}${f.third > 0 ? ` · ${fmt(f.third)} são de terceiros` : ''}${f.planned > 0 ? ` · ${fmt(f.planned)} em parcelas previstas` : ''}</div></div>`).join('') : '<div class="empty">Nenhuma fatura vence neste mês.</div>'}
-      </section><section><h2>Fora do cartão</h2>
-        <div class="row"><span>Débito, Pix e dinheiro</span><span class="vl neg">${fmt(c.direct)}</span></div>
-        <div class="row"><span>Receitas</span><span class="vl pos">${fmt(c.inflow)}</span></div>
-        <div class="row"><span>Recebido de terceiros</span><span class="vl pos">${fmt(c.recv)}</span></div>
-      </section></div>
-      <section><h2>Lançamentos que pesam em ${mn}</h2>${filterTools()}<div id="list">${listHtml(c.list, 'payDate')}</div></section>`;
-  }
+  const s = C.compMonth(txFor(ym), ym), list = s.list;
+  $('#hero').innerHTML = `<p class="hl">Você gastou em ${mn}</p><div class="hbig">${fmt(s.exp)}</div>
+    ${s.inc ? `<p class="sub">Entrou ${fmt(s.inc)} · ${s.net >= 0 ? 'sobrou' : 'faltou'} ${fmt(Math.abs(s.net))}</p>` : ''}`;
+  const fix = pendingFixed(ym);
+  $('#main').innerHTML = calHtml(list, ym)
+    + `<section><h2>Lançamentos de ${mn}</h2>
+    ${fix.length ? `<div class="fixbar"><span>${fix.length} conta${fix.length > 1 ? 's' : ''} fixa${fix.length > 1 ? 's' : ''} do mês passado ainda não lançada${fix.length > 1 ? 's' : ''} (${esc(fix.slice(0, 3).map(t => t.desc || t.cat).join(', '))}${fix.length > 3 ? '…' : ''}).</span><button data-act="fixed">Lançar</button></div>` : ''}
+    ${itemsHtml(list)}</section>`;
+}
+// Faturas dos cartões: quanto vem em cada uma, dos próximos meses (já com as parcelas previstas).
+function renderFat() {
+  const from = today().slice(0, 7), f = C.forecast(txArr, accts(), from, 7);
+  const by = {};
+  for (const r of f.rows) for (const x of r.faturas) if (x.cash > 0 || x.total > 0) (by[x.acct] = by[x.acct] || []).push(x);
+  const cards = accts().filter(a => C.isCard(a) && by[a.id]);
+  const next = f.rows[0].faturas.concat(f.rows[1].faturas).filter(x => x.due >= today() && x.cash > 0).sort((a, b) => a.due.localeCompare(b.due))[0];
+  $('#hero').innerHTML = next ? `<p class="hl">Próxima fatura: ${esc(next.name)}, vence ${dBr(next.due)}</p><div class="hbig">${fmt(next.cash)}</div>` : `<h1>Faturas</h1>`;
+  $('#main').innerHTML = alertsHtml(['imp']) + (cards.length ? cards.map(a => `<section><h2>${esc(a.name)}</h2><div class="its">${by[a.id].map(x => `<div class="it${x.due < today() ? ' plan' : ''}" data-bill="${esc(x.acct + '|' + x.due)}" role="button" tabindex="0"><div><b>${cap(mName(x.due.slice(0, 7)))}</b><small>vence ${dBr(x.due)}${x.due < today() ? ' · já venceu' : ''}${x.planned > 0 ? ` · ${fmt(x.planned)} são parcelas` : ''}</small></div><span class="neg">${fmt(x.cash)}</span></div>`).join('')}</div></section>`).join('')
+    + '<p class="note">Toque numa fatura para ver as compras dela. As próximas faturas já contam as parcelas que você lançou.</p>'
+    : '<div class="empty">Nenhuma fatura de cartão nos próximos meses.</div>');
 }
 // Visão por pagamento: quanto sai em cada cartão (fatura) e em cada conta (débito/Pix) no mês.
 function cashAcctHtml(c) {
@@ -725,7 +673,7 @@ function openCashAcct(id) {
   const d = $('#det'); if (!d.open) d.showModal();
 }
 function openBill(key) {
-  const [id, due] = key.split('|'), c = S.cash; if (!c) return;
+  const [id, due] = key.split('|'), c = C.cashMonth(txFor(due.slice(0, 7)), accts(), due.slice(0, 7));
   const f = c.faturas.find(x => x.acct === id && x.due === due); if (!f) return;
   const items = c.list.filter(t => t.acct === id && t.payDate === due);
   const pays = txArr.filter(t => (t.type === 'roll' || t.type === 'pay') && t.target && t.target.kind === 'fatura' && t.target.acct === id && t.target.due === due);
@@ -734,7 +682,7 @@ function openBill(key) {
     <div class="row"><span><b>Falta pagar</b></span><span class="vl neg"><b>${fmt(f.cash)}</b></span></div>
     <h3 class="askh">Compras desta fatura (${items.length})</h3>${txTable(items, 'date')}
     ${pays.length ? `<h3 class="askh">Pagamentos antecipados e rolagens</h3>${txTable(pays, 'date')}` : ''}
-    <button class="link" data-facct="${esc(id)}" style="margin-top:12px">${S.fa === id ? 'Ver todos os cartões no mês' : 'Ver só este cartão no mês'}</button>`;
+`;
   S.detKey = null; S.detBack = null; S.il = null;
   $('#detT').textContent = `Fatura ${f.name} · vence ${dBr(due)}`; $('#detB').innerHTML = body; $('#detB').scrollTop = 0; $('.detw').scrollTop = 0;
   const d = $('#det'); if (!d.open) d.showModal();
@@ -800,10 +748,10 @@ function calHtml(list, ym) {
     cells += `<div class="cd${ds === td ? ' hoje' : ''}${ds > td ? ' fut' : ''}" data-fig="d-${ds}" role="button" tabindex="0" aria-label="${dBr(ds)}: ${fmt(v)}"${a ? ` style="background:rgba(255,208,0,${(a * 0.75).toFixed(2)})"` : ''}><b>${d}</b>${v ? `<span>${kfmt(v)}</span>` : ''}</div>`;
   }
   const tot = C.r2(Object.values(day).reduce((x, v) => x + v, 0));
-  return `<section><h2>Calendário de gastos${S.fc ? ' · ' + esc(S.fc) : ''}${S.fa ? ' · ' + esc((acct(S.fa) || {}).name || '') : ''}</h2>
-    <p class="note" style="margin-top:-6px">Quanto você gastou em cada dia (pela data da compra, em reais). Toque no dia para ver os lançamentos. Total: ${fmt(C.r2(tot + parc))}.</p>
+  return `<section><h2>Calendário</h2>
+    <p class="note" style="margin-top:-6px">Quanto você gastou em cada dia. Toque no dia para ver o que foi.</p>
     <div class="cal">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(w => `<i>${w}</i>`).join('')}${cells}</div>
-    ${parc ? detLink('Parcelas de compras de meses anteriores', C.r2(parc), 'neg', 'd-parc') + '<p class="note">Não ficam em nenhum dia porque a compra foi feita antes; o banco só lança a parcela no fechamento da fatura.</p>' : ''}</section>`;
+    ${parc ? detLink('Parcelas de compras antigas', C.r2(parc), 'neg', 'd-parc') : ''}</section>`;
 }
 function filterTools() {
   return `<div class="tools"><input type="search" id="q" placeholder="Buscar" value="${esc(S.q)}" aria-label="Buscar">
@@ -813,88 +761,6 @@ function pendingFixed(ym) {
   const prev = C.addMonths(ym, -1);
   const have = new Set(txArr.filter(t => t.date.startsWith(ym)).map(t => t.series || t.id));
   return txArr.filter(t => t.fixed && !t.planned && t.date.startsWith(prev) && !have.has(t.series || t.id));
-}
-
-function renderAno() {
-  const y = curYm().slice(0, 4), rows = [];
-  for (let m = 1; m <= 12; m++) {
-    const ym = y + '-' + C.pad(m);
-    if (S.mode === 'comp') { const cm = C.compMonth(txFor(ym), ym); const fl = cm.list.filter(t => (!S.fa || t.acct === S.fa) && catIn(t, S.fc)); const s = S.fc || S.fa ? C.summarize(fl) : cm; const est = C.r2(-fl.filter(t => t.type === 'out' && t.amount < 0).reduce((x, t) => x + t.amount, 0)); rows.push({ ym, label: MES3[m - 1], a: s.inc, b: s.exp, n: s.net, roll: s.roll, third: s.third, est }); }
-    else { const c = C.cashMonth(txFor(ym), accts(), ym); rows.push({ ym, label: MES3[m - 1], a: c.inTotal, b: c.out, n: c.net }); }
-  }
-  const tot = rows.reduce((s, r) => ({ a: s.a + r.a, b: s.b + r.b, n: s.n + r.n }), { a: 0, b: 0, n: 0 });
-  const act = rows.filter(r => r.a || r.b);
-  const worst = act.slice().sort((a, b) => a.n - b.n)[0];
-  const fl = S.mode === 'comp' && (S.fc || S.fa) ? [S.fc, S.fa && (acct(S.fa) || {}).name].filter(Boolean).join(' no ') : '';
-  $('#hero').innerHTML = `<h1>${fl ? `${esc(fl)} em ${y}: ${fmt(tot.b)}` : act.length ? (tot.n >= 0 ? `${y}: sobraram ${fmt(tot.n)}` : `${y}: faltaram ${fmt(-tot.n)}`) : `Nada lançado em ${y}`}</h1>
-    <p class="sub">${worst && worst.n < 0 ? `Mês mais apertado: ${MES[+worst.ym.slice(5) - 1]} (${fmt(worst.n)}).` : S.mode === 'comp' ? 'Por data da compra.' : 'Por data de pagamento (caixa).'}</p>
-    <div class="figs"><div class="fg"><span>Entradas</span><div class="big">${fmt(tot.a)}</div></div><div class="fg"><span>${S.mode === 'comp' ? 'Meus gastos' : 'Saiu da conta'}</span><div class="big">${fmt(tot.b)}</div></div>
-    <div class="fg"><span>${tot.n >= 0 ? 'Sobra' : 'Falta'}</span><div class="big">${fmt(Math.abs(tot.n))}</div></div><div class="fg"><span>${S.mode === 'comp' ? 'Média de gastos' : 'Média de saídas'}</span><div class="big">${fmt(act.length ? tot.b / act.length : 0)}</div><small>por mês com lançamentos</small></div></div>
-    <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Entradas e saídas por mês"></svg></div>
-    <div class="leg"><span><i style="background:var(--bink)"></i>Entradas</span><span><i style="background:var(--acc)"></i>Saídas</span><span>- - - Sobra</span></div>`;
-  $('#main').innerHTML = `${S.mode === 'comp' ? filterBar() : ''}<section><h2>Mês a mês${S.mode === 'comp' && (S.fc || S.fa) ? ' · ' + esc([S.fc, S.fa && (acct(S.fa) || {}).name].filter(Boolean).join(' · ')) : ''}</h2><div class="scroll ydesk"><table><thead><tr><th>Mês</th><th class="num">Entradas</th><th class="num">Saídas</th><th class="num">Sobra</th>${S.mode === 'comp' ? '<th class="num">Estornos</th><th class="num">Rolado</th><th class="num">Terceiros</th>' : ''}</tr></thead><tbody>
-    ${rows.map(r => `<tr class="tx" data-ym="${r.ym}" tabindex="0"><td>${cap(MES[+r.ym.slice(5) - 1])}</td><td class="num pos">${fmt(r.a)}</td><td class="num neg">${fmt(r.b)}</td><td class="num">${fmt(r.n)}</td>${S.mode === 'comp' ? `<td class="num pos">${fmt(r.est)}</td><td class="num">${fmt(r.roll)}</td><td class="num">${fmt(r.third)}</td>` : ''}</tr>`).join('')}
-    </tbody></table></div>
-    <div class="ymob"><table class="ytab"><thead><tr><th>Mês</th><th class="num">Entrou</th><th class="num">Saiu</th><th class="num">Sobra</th></tr></thead><tbody>
-    ${rows.map(r => { const v = n => (+n || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); return `<tr class="tx" data-ym="${r.ym}" tabindex="0"><td>${cap(MES[+r.ym.slice(5) - 1]).slice(0, 3)}</td><td class="num pos">${v(r.a)}</td><td class="num neg">${v(r.b)}</td><td class="num ${r.n < 0 ? 'neg' : ''}"><b>${r.n < 0 ? '−' : ''}${v(Math.abs(r.n))}</b></td></tr>`; }).join('')}
-    </tbody></table><p class="note">Valores em R$.${S.mode === 'comp' ? ' Estornos, rolagem e terceiros aparecem ao abrir o mês.' : ''}</p></div>
-    <p class="note">Toque num mês para abrir os lançamentos dele.</p></section>`;
-  chart(() => bars($('#chart'), rows));
-}
-
-function renderProx() {
-  const from = today().slice(0, 7);
-  const f = C.forecast(txArr, accts(), from, 6);
-  const neg = f.rows.filter(r => r.estimate < 0);
-  $('#hero').innerHTML = `<h1>${neg.length ? `${neg.length} dos próximos 6 meses no vermelho` : 'Próximos 6 meses no azul'}</h1>
-    <p class="sub">O que já está comprometido (faturas, parcelas e fixos) contra o que vai entrar. A sobra estimada já desconta seus gastos do dia a dia (mercado, restaurante etc.), pela média de ${fmt(f.avg)}/mês.</p>
-    <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Previsão dos próximos meses"></svg></div>
-    <div class="leg"><span><i style="background:var(--bink)"></i>Vai entrar</span><span><i style="background:var(--acc)"></i>Já comprometido</span><span>- - - Sobra estimada</span></div>`;
-  $('#main').innerHTML = `${alertsHtml(['bills'])}<div class="cards">${f.rows.map((r, k) => `<div class="card">
-      <h3>${cap(mName(r.ym))} ${r.ym.slice(0, 4)}</h3>
-      <div class="row"><span>Vai entrar</span><span class="vl pos">${fmt(r.inTotal)}</span></div>
-      <div class="row"><span>Já comprometido</span><span class="vl neg">${fmt(r.out)}</span></div>
-      ${r.faturas.map(x => `<div class="row note"><span>· ${esc(x.name)} vence ${dBr(x.due)}${x.planned ? ` (parcelas ${fmt0(x.planned)})` : ''}</span><span class="vl">${fmt(x.cash)}</span></div>`).join('')}
-      ${r.fixedOut ? `<div class="row note"><span>· Fixos fora do cartão</span><span class="vl">${fmt(r.fixedOut)}</span></div>` : ''}
-      <div class="row"><span>${r.net >= 0 ? 'Sobra' : 'Falta'} antes do dia a dia</span><span class="vl">${fmt(Math.abs(r.net))}</span></div>
-      ${k ? `<div class="row"><b>${r.estimate >= 0 ? 'Sobra' : 'Falta'} estimada, já com o dia a dia</b><span class="vl ${r.estimate < 0 ? 'neg' : 'pos'}"><b>${fmt(Math.abs(r.estimate))}</b></span></div>` : '<p class="note">Mês atual: só o que já está lançado.</p>'}
-    </div>`).join('')}</div>
-    <p class="note">Receitas fixas (como salário) entram na previsão quando marcadas como "Repete todo mês". Parcelas futuras aparecem depois que você importa a fatura em que elas começaram.</p>`;
-  chart(() => bars($('#chart'), f.rows.map(r => ({ label: MES3[+r.ym.slice(5) - 1], a: r.inTotal, b: r.out, n: r.estimate }))));
-}
-
-function renderDiv() {
-  const ym = today().slice(0, 7), rs = C.rollStats(txArr, ym, 6), lim = C.limitUse(txArr, accts(), today());
-  const ppl = C.people(txArr, today());
-  const cur = rs.rows[rs.rows.length - 1], prev = rs.rows[rs.rows.length - 2];
-  const shown = cur.total ? cur : prev;
-  const isNewRoll = t => t.type === 'roll' && !t.planned && (!t.inst || t.inst.n === 1);
-  const noDest = txArr.filter(t => isNewRoll(t) && (!t.target || t.target.kind === '?'));
-  const noFee = txArr.filter(t => isNewRoll(t) && !(+t.fee > 0));
-  $('#hero').innerHTML = `<h1>${shown.total ? `Rolagem em ${mName(shown.ym)}: ${fmt(shown.total)}` : 'Nenhuma rolagem nos últimos meses'}</h1>
-    <p class="sub">${shown.total ? `Custo em taxas: ${fmt(shown.fee)}. No ano: ${fmt(rs.yearTotal)} rolados, ${fmt(rs.yearFee)} pagos em taxas.` : 'Rolagem é usar um cartão para pagar fatura ou boleto de dívida.'}</p>
-    <div class="fig" id="chartBox"><svg id="chart" role="img" aria-label="Rolagem por mês"></svg></div>
-    <div class="leg"><span><i style="background:var(--acc)"></i>Valor rolado por mês</span></div>`;
-  $('#main').innerHTML = `${alertsHtml()}
-    <div class="grid"><section><h2>Limite dos cartões</h2>
-      ${lim.length ? lim.map(l => `<div class="row${l.pct >= .9 ? ' over' : ''}"><span>${esc(l.name)}</span><span class="vl">${fmt(l.used)} de ${fmt(l.limit)}</span><div class="mt"><i style="width:${Math.min(100, l.pct * 100).toFixed(1)}%"></i></div><div class="bd">${Math.round(l.pct * 100)}% usado · livre ${fmt(Math.max(0, l.limit - l.used))}</div></div>`).join('') : '<div class="empty">Informe o limite dos cartões em Mais → Contas e cartões.</div>'}
-      <p class="note">Conta tudo que está em faturas que ainda não venceram, inclusive parcelas futuras. Pode diferir um pouco do app do banco.</p>
-    </section><section><h2>Rolagens</h2>
-      ${noDest.length ? `<div class="alert warn"><b class="t">${noDest.length} rolage${noDest.length > 1 ? 'ns' : 'm'} sem destino</b><span class="note">Diga o que cada uma pagou (fatura de qual cartão ou boleto) para o fluxo de caixa ficar certo.</span><ul>${noDest.slice(0, 6).map(t => `<li><button class="link" style="text-align:left;min-height:0;padding:4px 0" data-edit="${esc(t.id)}">${dBr(t.date)} · ${esc(t.desc)} · ${fmt(t.amount)}</button></li>`).join('')}</ul></div>` : ''}
-      ${noFee.length ? `<p class="note">${noFee.length} rolage${noFee.length > 1 ? 'ns estão' : 'm está'} sem a taxa informada. Edite e preencha "Quanto caiu de fato" para o app calcular o custo.</p>` : ''}
-      <table><thead><tr><th>Mês</th><th class="num">Rolado</th><th class="num">Taxas</th></tr></thead><tbody>${rs.rows.map(r => `<tr><td>${cap(MES3[+r.ym.slice(5) - 1])}</td><td class="num">${fmt(r.total)}</td><td class="num neg">${fmt(r.fee)}</td></tr>`).join('')}</tbody></table>
-      ${rs.feeRate != null ? `<p class="note">Sua taxa média de rolagem: ${(rs.feeRate * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% por operação.</p>` : ''}
-    </section></div>
-    ${loansHtml()}
-    <section><h2>Quem me deve</h2>
-      ${ppl.length ? `<div class="cards">${ppl.map(p => `<div class="card"><h3>${esc(p.name)}</h3>
-        <div class="row"><span>Lançado no seu cartão</span><span class="vl">${fmt(p.charged)}</span></div>
-        <div class="row"><span>Já te pagou</span><span class="vl pos">${fmt(p.received)}</span></div>
-        <div class="row"><b>Deve hoje</b><span class="vl ${p.owes > 0 ? 'neg' : ''}"><b>${fmt(p.owes)}</b></span></div>
-        ${p.planned ? `<div class="row"><span>Parcelas que ainda vão cair</span><span class="vl">${fmt(p.planned)}</span></div><p class="note">${p.next.slice(0, 4).map(t => `${dBr(t.payDate)} ${fmt(t.amount)}`).join(' · ')}</p>` : ''}
-        <button data-recv="${esc(p.name)}" style="margin-top:8px">Registrar recebimento</button></div>`).join('')}</div>` : '<div class="empty">Quando alguém usar seu cartão, lance como "Gasto de outra pessoa". O valor sai dos seus gastos e aparece aqui como dívida da pessoa.</div>'}
-    </section>`;
-  chart(() => bars($('#chart'), rs.rows.map(r => ({ label: MES3[+r.ym.slice(5) - 1], b: r.total })), { line: false }));
 }
 
 function loanSim(L, cash) {
@@ -932,34 +798,16 @@ function loansHtml() {
 function renderMais() {
   const u = S.user || {};
   $('#hero').innerHTML = `<h1>Ajustes</h1><p class="sub">${store.kind === 'local' ? 'Modo local: dados só neste aparelho.' : 'Conectado como ' + esc(u.email || '')}</p>`;
-  $('#main').innerHTML = `<div class="grid"><section><h2>Contas e cartões</h2>
-    <p class="note">Fechamento e vencimento definem em que fatura cada compra cai. Juros servem para comparar as saídas quando falta dinheiro.</p>
+  $('#main').innerHTML = `<section><h2>Cartões e contas</h2>
+    <p class="note">No cartão, o dia do fechamento e do vencimento dizem em qual fatura cada compra cai.</p>
     ${accts().map(a => acctForm(a)).join('')}
-    <div class="tools"><button data-act="newacct">Adicionar conta ou cartão</button></div>
-    ${catsHtml()}
-    ${mesOrderHtml()}
-  </section><section>
-    <h2>Saldo em conta hoje</h2>
-    <p class="note">Soma de todas as contas. Usado no alerta de faturas. É preenchido sozinho quando você importa extrato${Object.keys(S.cfg.balances || {}).length ? ` (${Object.entries(S.cfg.balances).map(([k, b]) => esc((acct(k) || {}).name || k) + ' ' + fmt(b.value) + ' em ' + dBr(b.date)).join(' · ')})` : ''}.</p>
-    <div class="tools"><input id="cashVal" inputmode="decimal" placeholder="0,00" value="${S.cfg.cash ? esc((+S.cfg.cash.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" style="width:10em"><button data-act="savecash">Salvar</button><span class="note">${S.cfg.cash ? 'em ' + dBrY(S.cfg.cash.date) : ''}</span></div>
-    <h2 style="margin-top:28px">Importar</h2>
-    <div class="tools"><button class="go" data-act="pdf">Importar fatura (PDF)</button></div>
-    <p class="note">Faturas do Itaú, Nubank e Inter, extratos das contas Itaú e Nubank, do Alelo e demonstrativo do financiamento. A leitura acontece no seu aparelho; o PDF não é enviado para lugar nenhum.</p>
-    <details><summary>Colar CSV (de planilha)</summary>
-      <p class="note">Aceita o "Copiar CSV de tudo" da página antiga, ou linhas <b>data;descrição;valor;categoria</b> (valor negativo = despesa).</p>
-      <label>Cartão para os lançamentos "Crédito"<select id="csvCard">${accts().filter(C.isCard).map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
-      <textarea id="csvTxt" rows="6" style="margin-top:8px" aria-label="CSV"></textarea>
-      <div class="tools" style="margin-top:8px"><button data-act="csvimp">Importar linhas</button><span class="note" id="csvMsg"></span></div>
-    </details>
-    <h2 style="margin-top:28px">Exportar</h2>
-    <div class="tools"><button data-act="csvexp">Baixar CSV de tudo</button><button data-act="csvcopy">Copiar CSV</button></div>
-    <p class="note">Abre no Excel ou Google Planilhas. Serve também como backup.</p>
-    <h2 style="margin-top:28px">Instalar no celular</h2>
-    <p class="note"><b>iPhone:</b> no Safari, toque em Compartilhar → Adicionar à Tela de Início. <b>Android:</b> no Chrome, menu ⋮ → Instalar app.</p>
-    <h2 style="margin-top:28px">Conta</h2>
-    <div class="tools"><button data-act="logout">Sair</button></div>
-    <p class="note" id="appVer" style="margin-top:20px">${S.swv ? 'Versão ' + S.swv : ''}</p>
-  </section></div>`;
+    <div class="tools"><button data-act="newacct">Adicionar cartão ou conta</button></div></section>
+    <section><details><summary class="sumh">Categorias</summary>${catsHtml()}</details></section>
+    <section><h2>Cópia de segurança</h2>
+    <div class="tools"><button data-act="csvexp">Baixar planilha com tudo</button></div>
+    <p class="note">Abre no Excel ou no Google Planilhas.</p></section>
+    <section><h2>Conta</h2><div class="tools"><button data-act="logout">Sair</button></div>
+    <p class="note" id="appVer" style="margin-top:20px">${S.swv ? 'Versão ' + S.swv : ''}</p></section>`;
 }
 /* ---------------- Categorias e contas: editar, excluir ---------------- */
 const catList = k => k === 'in' ? catsIn() : catsOut();
@@ -1065,8 +913,7 @@ function acctForm(a) {
     <div class="two"><label>Nome<input name="name" value="${esc(a.name)}" maxlength="30" required></label>
     <label>Tipo<select name="type"><option value="card"${card ? ' selected' : ''}>Cartão de crédito</option><option value="bank"${a.type === 'bank' ? ' selected' : ''}>Conta (débito/Pix)</option><option value="cash"${a.type === 'cash' ? ' selected' : ''}>Dinheiro</option><option value="voucher"${a.type === 'voucher' ? ' selected' : ''}>Vale (Alelo, VR…)</option></select></label></div>
     ${card ? `<div class="two"><label>Dia do fechamento<input name="closeDay" type="number" min="1" max="31" value="${esc(a.closeDay || '')}"></label><label>Dia do vencimento<input name="dueDay" type="number" min="1" max="31" value="${esc(a.dueDay || '')}"></label></div>
-    <div class="two"><label>Limite (R$)<input name="limit" inputmode="decimal" value="${a.limit ? esc((+a.limit).toLocaleString('pt-BR')) : ''}"></label><label>Juros do rotativo (% ao mês)<input name="rateRot" inputmode="decimal" value="${a.rateRot ? esc(String(a.rateRot).replace('.', ',')) : ''}"></label></div>
-    <label>Juros para parcelar a fatura (% ao mês)<input name="rateParc" inputmode="decimal" value="${a.rateParc ? esc(String(a.rateParc).replace('.', ',')) : ''}" placeholder="se o banco oferecer"></label>` : ''}
+` : ''}
     <div class="tools" style="margin:0"><button type="submit">Salvar</button>${accts().length > 1 ? '<button type="button" data-delacct="' + esc(a.id) + '">Excluir</button>' : ''}</div></form>`;
 }
 
@@ -1311,7 +1158,8 @@ let F = { type: 'out', editing: null };
 function fillSelect(sel, opts, val) { sel.innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}"${v === val ? ' selected' : ''}>${esc(l)}</option>`).join(''); }
 function formSync() {
   const t = F.type, a = acct($('#fAcct').value), card = C.isCard(a);
-  document.querySelectorAll('#fType button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
+  document.querySelectorAll('#fType button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.t === t); if (!['out', 'in'].includes(b.dataset.t)) b.hidden = !F.more && t !== b.dataset.t; });
+  $('#fMore').hidden = !!F.more || !['out', 'in'].includes(t);
   $('#lCat').hidden = !(t === 'out' || t === 'in');
   if (!$('#lCat').hidden) { const cur = $('#fCat').value; const list = t === 'in' ? catsIn() : catsOut(); fillSelect($('#fCat'), list.map(c => [c, c]), list.includes(cur) ? cur : F.cat && list.includes(F.cat) ? F.cat : list[0]); }
   $('#gRoll').hidden = t !== 'roll';
@@ -1320,19 +1168,20 @@ function formSync() {
   $('#lFixed').hidden = !(t === 'out' || t === 'in');
   $('#lApply').hidden = !(F.editing && F.editing.inst);
   $('#fHelp').textContent = {
-    out: 'Gasto seu. Para estorno, use valor negativo.',
-    in: 'Dinheiro que entrou para você (salário, freela…).',
+    out: '',
+    in: '',
     roll: 'Cartão usado para pagar fatura de outro cartão ou boleto de dívida. Só a taxa conta como gasto.',
     third: 'Alguém usou seu cartão. Conta na fatura e no limite, mas não nos seus gastos.',
     recv: 'A pessoa te pagou de volta. Não conta como receita; abate o que ela deve.',
   }[t];
+  $('#fHelp').hidden = !$('#fHelp').textContent;
   const n = +$('#fInst').value || 1, v = C.parseVal($('#fVal').value);
   $('#fInstTxt').textContent = n > 1 && v > 0 ? `${n}x de ${fmt(C.r2(v / n))} (valor total)` : '';
   const d = $('#fDate').value;
   $('#fDue').textContent = card && d ? `Entra na fatura do ${a.name} que vence ${dBrY(C.dueFor(a, d))}.` : '';
 }
 function openForm(t, preset = {}) {
-  F = { type: t ? t.type : preset.type || 'out', editing: t || null, cat: t ? t.cat : preset.cat };
+  F = { type: t ? t.type : preset.type || 'out', editing: t || null, cat: t ? t.cat : preset.cat, more: false };
   $('#fTitle').textContent = t ? 'Editar lançamento' : 'Novo lançamento';
   fillSelect($('#fAcct'), accts().map(a => [a.id, acctLabel(a)]), t ? t.acct : preset.acct || (accts().find(a => a.type === 'bank') || accts()[0]).id);
   fillSelect($('#fTarget'), [...accts().filter(C.isCard).map(a => ['f:' + a.id, 'Fatura do ' + a.name]), ['d', 'Boleto de dívida'], ['?', 'Definir depois']],
@@ -1345,13 +1194,14 @@ function openForm(t, preset = {}) {
   $('#fPerson').value = t ? t.person || '' : preset.person || '';
   $('#fGot').value = t && t.type === 'roll' && +t.fee > 0 ? (t.amount - t.fee).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '';
   $('#fFixed').checked = !!(t && t.fixed);
-  $('#fDel').hidden = !t; $('#fMsg').textContent = ''; $('#fImg').hidden = !!t; $('#fImg').disabled = false; $('#fImgMsg').hidden = true;
+  $('#fDel').hidden = !t; $('#fMsg').textContent = ''; $('#fImg').hidden = true; $('#fImg').disabled = false; $('#fImgMsg').hidden = true;
   formSync();
   if (t && t.cat) $('#fCat').value = t.cat;
   dlg.showModal();
   if (!t) $('#fVal').focus();
 }
 document.querySelectorAll('#fType button').forEach(b => b.addEventListener('click', () => { F.type = b.dataset.t; formSync(); }));
+$('#fMore').addEventListener('click', () => { F.more = true; formSync(); });
 ['#fAcct', '#fDate', '#fInst', '#fVal'].forEach(s => $(s).addEventListener('input', formSync));
 $('#fCancel').addEventListener('click', () => dlg.close());
 // Preencher por imagem: lê o texto no aparelho e preenche o que achar; a pessoa confere e salva.
@@ -1513,15 +1363,21 @@ $('#detB').addEventListener('click', e => {
 });
 
 /* ---------------- Eventos ---------------- */
-$('#add').addEventListener('click', () => openForm());
-$('#prev').addEventListener('click', () => { S.cur = C.addMonths(S.cur, S.view === 'ano' ? -12 : -1); render(); });
-$('#next').addEventListener('click', () => { S.cur = C.addMonths(S.cur, S.view === 'ano' ? 12 : 1); render(); });
+$('#add').addEventListener('click', () => $('#addm').showModal());
+$('#addm').addEventListener('click', e => {
+  const b = e.target.closest('[data-add]'); if (e.target === $('#addm')) { $('#addm').close(); return; } if (!b) return;
+  $('#addm').close();
+  if (b.dataset.add === 'hand') openForm();
+  else if (b.dataset.add === 'img') { openForm(); $('#fFile').value = ''; $('#fFile').click(); }
+  else if (b.dataset.add === 'pdf') $('#pdfIn').click();
+});
+$('#prev').addEventListener('click', () => { S.cur = C.addMonths(S.cur, -1); render(); });
+$('#next').addEventListener('click', () => { S.cur = C.addMonths(S.cur, 1); render(); });
 $('#now').addEventListener('click', () => { S.cur = today().slice(0, 7); render(); });
-$('#modeSeg').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) { S.mode = b.dataset.mode; render(); } });
 window.addEventListener('hashchange', route);
 function route() {
   const v = location.hash.slice(1);
-  S.view = ['mes', 'ano', 'proximos', 'dividas', 'hist', 'mais'].includes(v) ? v : 'mes';
+  S.view = ['mes', 'fat', 'hist', 'mais'].includes(v) ? v : 'mes';
   if (S.view !== 'hist') S.hn = 0;
   if (S.imp && !S.imp.loading) S.imp = null;
   render(); window.scrollTo(0, 0);
@@ -1561,7 +1417,7 @@ document.addEventListener('click', e => {
     const L = S.imp.loan, id = 'l_' + (L.contrato || C.hash(L.name));
     const { items, loan, ...rest } = L;
     S.cfg.loans = [...(S.cfg.loans || []).filter(x => x.id !== id), { ...rest, id }];
-    saveCfg(true); S.imp = null; location.hash = '#dividas'; toast('Financiamento salvo'); render();
+    saveCfg(true); S.imp = null; location.hash = '#mes'; toast('Financiamento salvo'); render();
   }
   else if (act === 'impclose') { S.imp = null; pdfBuf = null; render(); }
   else if (act === 'impgo') doImport();
@@ -1588,7 +1444,7 @@ document.addEventListener('click', e => {
   else if (act === 'csvcopy') navigator.clipboard.writeText(csvRows()).then(() => toast('CSV copiado'), () => toast('Não deu para copiar; use Baixar CSV.'));
   else if (act === 'logout') store.logout();
 });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.tx,[data-fig]')) e.target.click(); if (e.key === 'Enter' && e.target.id === 'pw') openPdf(e.target.value); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.tx,[data-fig],.it')) e.target.click(); if (e.key === 'Enter' && e.target.id === 'pw') openPdf(e.target.value); });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { S.q = e.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(S.mode === 'comp' ? C.compMonth(txFor(curYm()), curYm()).list : C.cashMonth(txFor(curYm()), accts(), curYm()).list, S.mode === 'cash' ? 'payDate' : 'date'); }
   if (e.target.dataset.pp) S.imp.items[+e.target.dataset.pp].person = e.target.value;
@@ -1616,7 +1472,7 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   const fd = new FormData(f), id = f.dataset.acct;
   const num = k => { const v = C.parseVal(fd.get(k)); return isFinite(v) && v > 0 ? v : null; };
-  S.cfg.accounts = accts().map(a => a.id !== id ? a : cleanObj({ id, bank: a.bank, name: String(fd.get('name') || a.name).trim(), type: fd.get('type'), closeDay: num('closeDay') || a.closeDay || 30, dueDay: num('dueDay') || a.dueDay || 10, limit: num('limit') || 0, rateRot: num('rateRot'), rateParc: num('rateParc') }));
+  S.cfg.accounts = accts().map(a => a.id !== id ? a : cleanObj({ id, bank: a.bank, name: String(fd.get('name') || a.name).trim(), type: fd.get('type'), closeDay: num('closeDay') || a.closeDay || 30, dueDay: num('dueDay') || a.dueDay || 10, limit: a.limit || 0, rateRot: a.rateRot, rateParc: a.rateParc }));
   saveCfg(true); toast('Conta salva'); render();
 });
 
