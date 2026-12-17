@@ -625,7 +625,7 @@ function closeOf(a, due) {
   const cd = a.closeDay || 30, dd = a.dueDay || 10;
   return C.dayIn(dd > cd ? due.slice(0, 7) : C.addMonths(due.slice(0, 7), -1), cd);
 }
-const isNewBuy = t => !t.planned && !t.projected && (!t.inst || t.inst.n === 1);
+const isNewBuy = t => (t.type === 'out' || t.type === 'third') && !t.planned && !t.projected && (!t.inst || t.inst.n === 1);
 function avgNew(a, td) {
   const vals = [];
   for (let k = 0; k <= 4 && vals.length < 3; k++) {
@@ -639,27 +639,27 @@ function avgNew(a, td) {
 function renderFat() {
   const td = today(), from = td.slice(0, 7), f = C.forecast(txArr, accts(), from, 7);
   const by = {};
-  for (const r of f.rows) for (const x of r.faturas) if (x.due >= td && (x.cash > 0 || x.total > 0)) (by[x.acct] = by[x.acct] || []).push(x);
+  for (const r of f.rows) for (const x of r.faturas) if (x.due >= C.addDays(td, -40) && (x.cash > 0 || x.total > 0)) (by[x.acct] = by[x.acct] || []).push(x);
   const cards = accts().filter(a => C.isCard(a) && by[a.id]);
   for (const a of cards) {
     const avg = avgNew(a, td);
     for (const x of by[a.id]) {
       const close = closeOf(a, x.due), start = C.addDays(closeOf(a, C.dayIn(C.addMonths(x.due.slice(0, 7), -1), a.dueDay || 10)), 1);
-      x.state = close < td ? 'closed' : start <= td ? 'open' : 'future'; x.close = close;
-      if (x.state !== 'closed' && avg) {
+      x.state = x.due < td ? 'past' : close < td ? 'closed' : start <= td ? 'open' : 'future'; x.close = close;
+      if ((x.state === 'open' || x.state === 'future') && avg) {
         const sofar = txArr.filter(t => t.acct === a.id && t.payDate === x.due && isNewBuy(t)).reduce((s, t) => s + C.billAmount(t), 0);
         x.est = C.r2(x.cash + Math.max(0, avg - sofar));
       }
     }
   }
   const all = cards.flatMap(a => by[a.id]).sort((a, b) => a.due.localeCompare(b.due));
-  const next = all[0];
+  const next = all.find(x => x.state !== 'past');
   const more = x => x.est && x.est > x.cash + 1;
-  const val = x => more(x) ? `<span class="neg vv">${fmt(x.cash)}<small>deve chegar a ${fmt(x.est)}</small></span>` : `<span class="neg">${fmt(x.cash)}</span>`;
-  const st = x => x.state === 'closed' ? 'fechada · valor final' : x.state === 'open' ? `aberta · fecha ${dBr(x.close)}` : 'por enquanto só parcelas';
+  const val = x => x.state === 'past' ? `<span>${fmt(x.total)}</span>` : more(x) ? `<span class="neg vv">${fmt(x.cash)}<small>deve chegar a ${fmt(x.est)}</small></span>` : `<span class="neg">${fmt(x.cash)}</span>`;
+  const st = x => x.state === 'past' ? (S.txs.get(restId(x.acct, x.due)) ? `venceu ${dBr(x.due)} · pagou só uma parte` : `venceu ${dBr(x.due)} · toque se pagou só uma parte`) : x.state === 'closed' ? 'fechada · valor final' : x.state === 'open' ? `aberta · fecha ${dBr(x.close)}` : 'por enquanto só parcelas';
   $('#hero').innerHTML = next ? `<p class="hl">Próxima fatura: ${esc(next.name)}, vence ${dBr(next.due)}</p><div class="hbig">${fmt(next.cash)}</div>
     <p class="sub">${next.state === 'closed' ? 'Já fechou: esse é o valor final.' : more(next) ? `Ainda está aberta: deve fechar perto de ${fmt(next.est)}.` : 'Ainda está aberta: o valor pode subir.'}</p>` : `<h1>Faturas</h1>`;
-  $('#main').innerHTML = alertsHtml(['imp']) + (cards.length ? cards.map(a => `<section><h2>${esc(a.name)}</h2><div class="its">${by[a.id].map(x => `<div class="it" data-bill="${esc(x.acct + '|' + x.due)}" role="button" tabindex="0"><div><b>${cap(mName(x.due.slice(0, 7)))} · vence ${dBr(x.due)}</b><small>${st(x)}</small></div>${val(x)}</div>`).join('')}</div></section>`).join('')
+  $('#main').innerHTML = alertsHtml(['imp']) + (cards.length ? cards.map(a => `<section><h2>${esc(a.name)}</h2><div class="its">${by[a.id].map(x => `<div class="it${x.state === 'past' ? ' plan' : ''}" data-bill="${esc(x.acct + '|' + x.due)}" role="button" tabindex="0"><div><b>${cap(mName(x.due.slice(0, 7)))} · vence ${dBr(x.due)}</b><small>${st(x)}</small></div>${val(x)}</div>`).join('')}</div></section>`).join('')
     + `<p class="note">Para a fatura aberta ficar em dia, lance as compras pelo + → <b>Por print</b> (print da fatura aberta no app do banco), sem esperar ela fechar. O "deve chegar a" usa a média das compras novas das últimas 3 faturas.</p>`
     : '<div class="empty">Nenhuma fatura de cartão nos próximos meses.</div>');
 }
@@ -704,14 +704,38 @@ function openCashAcct(id) {
   $('#detT').textContent = acctLabel(a); $('#detB').innerHTML = body; $('#detB').scrollTop = 0; $('.detw').scrollTop = 0;
   const d = $('#det'); if (!d.open) d.showModal();
 }
+// Pagou só parte da fatura: o resto vai para a fatura seguinte (como rolagem: não é gasto novo).
+const restId = (id, due) => 'rest_' + id + '_' + due;
+function restForm(key, total) {
+  $('#restBox').outerHTML = `<div id="restBox" class="card" style="margin-top:12px;display:grid;gap:10px">
+    <label>Valor da fatura (como está no app do banco)<input id="rTot" inputmode="decimal" value="${(+total).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}"></label>
+    <label>Quanto você pagou<input id="rPaid" inputmode="decimal" placeholder="0,00"></label>
+    <p class="note" id="rMsg" style="margin:0">O que faltou vai para a próxima fatura. O banco ainda cobra juros sobre isso; eles aparecem quando você importar a próxima fatura.</p>
+    <button class="go" data-act="restsave" data-k="${esc(key)}">Salvar</button></div>`;
+  $('#rPaid').focus();
+}
+function restSave(key) {
+  const [id, due] = key.split('|'), a = acct(id), tot = C.parseVal($('#rTot').value), paid = C.parseVal($('#rPaid').value);
+  const rest = C.r2(tot - paid);
+  if (!(tot > 0) || !(paid >= 0) || !(rest > 0)) { $('#rMsg').textContent = 'Confira os valores: o que você pagou tem que ser menor que o valor da fatura.'; return; }
+  const next = C.dayIn(C.addMonths(due.slice(0, 7), 1), a.dueDay || 10);
+  why(`Pagou só parte da fatura de ${mName(due.slice(0, 7))} do ${a.name}: ${fmt(paid)}; ${fmt(rest)} ficaram para a próxima`);
+  put({ id: restId(id, due), type: 'roll', acct: id, amount: rest, fee: 0, date: due, payDate: next, target: { kind: 'fatura', acct: id, due }, desc: `Resto da fatura de ${mName(due.slice(0, 7))} (pagou só uma parte)`, rest: true, paidPart: paid, ts: Date.now() });
+  toast(`${fmt(rest)} foram para a fatura de ${mName(next.slice(0, 7))}`);
+  setTimeout(() => openBill(key), 50);
+}
 function openBill(key) {
   const [id, due] = key.split('|'), c = C.cashMonth(txFor(due.slice(0, 7)), accts(), due.slice(0, 7));
   const f = c.faturas.find(x => x.acct === id && x.due === due); if (!f) return;
   const items = c.list.filter(t => t.acct === id && t.payDate === due);
   const pays = txArr.filter(t => (t.type === 'roll' || t.type === 'pay') && t.target && t.target.kind === 'fatura' && t.target.acct === id && t.target.due === due);
   const line = (l, v, cls = '') => v ? `<div class="row"><span>${l}</span><span class="vl ${cls}">${fmt(v)}</span></div>` : '';
-  const body = `${line('Total da fatura', f.total, 'neg')}${line('Já pago com rolagem', f.rolled)}${line('Adiantado', f.paid)}${line('De terceiros (dentro do total)', f.third)}${line('Parcelas previstas (dentro do total)', f.planned)}
-    <div class="row"><span><b>Falta pagar</b></span><span class="vl neg"><b>${fmt(f.cash)}</b></span></div>
+  const rest = S.txs.get(restId(id, due));
+  const body = `${line('Total da fatura', f.total, 'neg')}${rest ? '' : line('Já pago com rolagem', f.rolled)}${line('Adiantado', f.paid)}${line('De terceiros (dentro do total)', f.third)}${line('Parcelas previstas (dentro do total)', f.planned)}
+    ${rest ? `<div class="row"><span>Você pagou</span><span class="vl">${fmt(rest.paidPart)}</span></div><div class="row"><span><b>Ficou para a fatura de ${mName(rest.payDate.slice(0, 7))}</b></span><span class="vl neg"><b>${fmt(rest.amount)}</b></span></div>
+      <div class="tools" style="margin-top:10px"><button data-act="restdel" data-k="${esc(rest.id)}">Desfazer: paguei tudo</button></div>`
+    : `<div class="row"><span><b>Falta pagar</b></span><span class="vl neg"><b>${fmt(f.cash)}</b></span></div>
+      <div id="restBox" class="tools" style="margin-top:10px"><button data-act="restform" data-k="${esc(key)}" data-total="${f.total}">Paguei só uma parte</button></div>`}
     <h3 class="askh">Compras desta fatura (${items.length})</h3>${txTable(items, 'date')}
     ${pays.length ? `<h3 class="askh">Pagamentos antecipados e rolagens</h3>${txTable(pays, 'date')}` : ''}
 `;
@@ -1467,6 +1491,9 @@ document.addEventListener('click', e => {
   else if (act === 'mdown') moveMes(el.dataset.k, 1);
   else if (act === 'mreset') { delete S.cfg.mesOrder; delete S.cfg.mesHide; store.putCfg(S.cfg); toast('Ordem padrão'); render(); }
   else if (act === 'impskip') { S.cfg.impSkip = { ...(S.cfg.impSkip || {}), [el.dataset.aid]: el.dataset.due }; store.putCfg(S.cfg); toast('Lembrete dispensado até a próxima fatura'); render(); }
+  else if (act === 'restform') restForm(el.dataset.k, el.dataset.total);
+  else if (act === 'restsave') restSave(el.dataset.k);
+  else if (act === 'restdel') { const t = S.txs.get(el.dataset.k); if (t) { why('Desfez o pagamento parcial: ' + t.desc); del(t.id); const k = t.target.acct + '|' + t.target.due; toast('Desfeito'); setTimeout(() => openBill(k), 50); } }
   else if (act === 'histmore') { S.hn = (S.hn || 0) + 1; render(); }
   else if (act === 'addcat') addCat(el.dataset.k);
   else if (act === 'delcatok') doDelCat(el.dataset.k, el.dataset.name, $('#delTo').value);
