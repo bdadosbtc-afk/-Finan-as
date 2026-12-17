@@ -619,16 +619,48 @@ function renderMes() {
     ${fix.length ? `<div class="fixbar"><span>${fix.length} conta${fix.length > 1 ? 's' : ''} fixa${fix.length > 1 ? 's' : ''} do mês passado ainda não lançada${fix.length > 1 ? 's' : ''} (${esc(fix.slice(0, 3).map(t => t.desc || t.cat).join(', '))}${fix.length > 3 ? '…' : ''}).</span><button data-act="fixed">Lançar</button></div>` : ''}
     ${itemsHtml(list)}</section>`;
 }
-// Faturas dos cartões: quanto vem em cada uma, dos próximos meses (já com as parcelas previstas).
+// Faturas dos cartões: fechada (valor final), aberta (ainda entram compras) ou futura (por enquanto só parcelas).
+// Para aberta e futura, estima o valor final somando a média de compras novas das últimas faturas.
+function closeOf(a, due) {
+  const cd = a.closeDay || 30, dd = a.dueDay || 10;
+  return C.dayIn(dd > cd ? due.slice(0, 7) : C.addMonths(due.slice(0, 7), -1), cd);
+}
+const isNewBuy = t => !t.planned && !t.projected && (!t.inst || t.inst.n === 1);
+function avgNew(a, td) {
+  const vals = [];
+  for (let k = 0; k <= 4 && vals.length < 3; k++) {
+    const due = C.dayIn(C.addMonths(td.slice(0, 7), -k), a.dueDay || 10);
+    if (closeOf(a, due) >= td) continue;
+    const v = txArr.filter(t => t.acct === a.id && t.payDate === due && isNewBuy(t)).reduce((x, t) => x + C.billAmount(t), 0);
+    if (v > 0) vals.push(v);
+  }
+  return vals.length ? C.r2(vals.reduce((x, v) => x + v, 0) / vals.length) : 0;
+}
 function renderFat() {
-  const from = today().slice(0, 7), f = C.forecast(txArr, accts(), from, 7);
+  const td = today(), from = td.slice(0, 7), f = C.forecast(txArr, accts(), from, 7);
   const by = {};
-  for (const r of f.rows) for (const x of r.faturas) if (x.cash > 0 || x.total > 0) (by[x.acct] = by[x.acct] || []).push(x);
+  for (const r of f.rows) for (const x of r.faturas) if (x.due >= td && (x.cash > 0 || x.total > 0)) (by[x.acct] = by[x.acct] || []).push(x);
   const cards = accts().filter(a => C.isCard(a) && by[a.id]);
-  const next = f.rows[0].faturas.concat(f.rows[1].faturas).filter(x => x.due >= today() && x.cash > 0).sort((a, b) => a.due.localeCompare(b.due))[0];
-  $('#hero').innerHTML = next ? `<p class="hl">Próxima fatura: ${esc(next.name)}, vence ${dBr(next.due)}</p><div class="hbig">${fmt(next.cash)}</div>` : `<h1>Faturas</h1>`;
-  $('#main').innerHTML = alertsHtml(['imp']) + (cards.length ? cards.map(a => `<section><h2>${esc(a.name)}</h2><div class="its">${by[a.id].map(x => `<div class="it${x.due < today() ? ' plan' : ''}" data-bill="${esc(x.acct + '|' + x.due)}" role="button" tabindex="0"><div><b>${cap(mName(x.due.slice(0, 7)))}</b><small>vence ${dBr(x.due)}${x.due < today() ? ' · já venceu' : ''}${x.planned > 0 ? ` · ${fmt(x.planned)} são parcelas` : ''}</small></div><span class="neg">${fmt(x.cash)}</span></div>`).join('')}</div></section>`).join('')
-    + '<p class="note">Toque numa fatura para ver as compras dela. As próximas faturas já contam as parcelas que você lançou.</p>'
+  for (const a of cards) {
+    const avg = avgNew(a, td);
+    for (const x of by[a.id]) {
+      const close = closeOf(a, x.due), start = C.addDays(closeOf(a, C.dayIn(C.addMonths(x.due.slice(0, 7), -1), a.dueDay || 10)), 1);
+      x.state = close < td ? 'closed' : start <= td ? 'open' : 'future'; x.close = close;
+      if (x.state !== 'closed' && avg) {
+        const sofar = txArr.filter(t => t.acct === a.id && t.payDate === x.due && isNewBuy(t)).reduce((s, t) => s + C.billAmount(t), 0);
+        x.est = C.r2(x.cash + Math.max(0, avg - sofar));
+      }
+    }
+  }
+  const all = cards.flatMap(a => by[a.id]).sort((a, b) => a.due.localeCompare(b.due));
+  const next = all[0];
+  const more = x => x.est && x.est > x.cash + 1;
+  const val = x => more(x) ? `<span class="neg vv">${fmt(x.cash)}<small>deve chegar a ${fmt(x.est)}</small></span>` : `<span class="neg">${fmt(x.cash)}</span>`;
+  const st = x => x.state === 'closed' ? 'fechada · valor final' : x.state === 'open' ? `aberta · fecha ${dBr(x.close)}` : 'por enquanto só parcelas';
+  $('#hero').innerHTML = next ? `<p class="hl">Próxima fatura: ${esc(next.name)}, vence ${dBr(next.due)}</p><div class="hbig">${fmt(next.cash)}</div>
+    <p class="sub">${next.state === 'closed' ? 'Já fechou: esse é o valor final.' : more(next) ? `Ainda está aberta: deve fechar perto de ${fmt(next.est)}.` : 'Ainda está aberta: o valor pode subir.'}</p>` : `<h1>Faturas</h1>`;
+  $('#main').innerHTML = alertsHtml(['imp']) + (cards.length ? cards.map(a => `<section><h2>${esc(a.name)}</h2><div class="its">${by[a.id].map(x => `<div class="it" data-bill="${esc(x.acct + '|' + x.due)}" role="button" tabindex="0"><div><b>${cap(mName(x.due.slice(0, 7)))} · vence ${dBr(x.due)}</b><small>${st(x)}</small></div>${val(x)}</div>`).join('')}</div></section>`).join('')
+    + `<p class="note">Para a fatura aberta ficar em dia, lance as compras pelo + → <b>Por print</b> (print da fatura aberta no app do banco), sem esperar ela fechar. O "deve chegar a" usa a média das compras novas das últimas 3 faturas.</p>`
     : '<div class="empty">Nenhuma fatura de cartão nos próximos meses.</div>');
 }
 // Visão por pagamento: quanto sai em cada cartão (fatura) e em cada conta (débito/Pix) no mês.
