@@ -611,8 +611,11 @@ function itemsHtml(list) {
 function renderMes() {
   const ym = curYm(), mn = mName(ym);
   const s = C.compMonth(txFor(ym), ym), list = s.list;
+  // Sobrou/faltou pelo caixa: faturas pelo valor cheio (o resto empurrado para o mês seguinte conta aqui, não lá)
+  const k = C.cashMonth(txFor(ym).filter(t => !t.rest), accts(), ym);
   $('#hero').innerHTML = `<p class="hl">Você gastou em ${mn}</p><div class="hbig">${fmt(s.exp)}</div>
-    ${s.inc ? `<p class="sub">Entrou ${fmt(s.inc)} · ${s.net >= 0 ? 'sobrou' : 'faltou'} ${fmt(Math.abs(s.net))}</p>` : ''}`;
+    ${k.inTotal || k.out ? `<p class="sub">Entrou ${fmt(k.inTotal)} · contas do mês ${fmt(k.out)}<br><b>${k.net >= 0 ? 'Sobrou' : 'Faltou'} ${fmt(Math.abs(k.net))}</b></p>
+    <p class="note" style="margin-top:-10px">Contas do mês: faturas que vencem em ${mn} (valor cheio) + débito, Pix e boletos.</p>` : ''}`;
   const fix = pendingFixed(ym);
   $('#main').innerHTML = calHtml(list, ym)
     + `<section><h2>Lançamentos de ${mn}</h2>
