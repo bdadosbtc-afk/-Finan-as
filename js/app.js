@@ -238,7 +238,7 @@ window.addEventListener('pagehide', () => { if (logPend) { clearTimeout(logT); f
 function onLog(list) { S.log = list; if (S.view === 'hist') render(); }
 
 /* ---------------- Utilidades de UI ---------------- */
-function status(t) { $('#status').textContent = t; }
+function status(t) { $('#status').textContent = t; $('#status').hidden = t === 'Sincronizado'; }
 let tT, undoFn = null;
 function toast(m, undo) {
   $('#toastTxt').textContent = m; undoFn = undo || null; $('#undo').hidden = !undo;
@@ -614,8 +614,11 @@ function renderMes() {
   // Sobrou/faltou pelo caixa: faturas pelo valor cheio (o resto empurrado para o mês seguinte conta aqui, não lá)
   const k = C.cashMonth(txFor(ym).filter(t => !t.rest), accts(), ym);
   $('#hero').innerHTML = `<p class="hl">Você gastou em ${mn}</p><div class="hbig">${fmt(s.exp)}</div>
-    ${k.inTotal || k.out ? `<p class="sub">Entrou ${fmt(k.inTotal)} · contas do mês ${fmt(k.out)}<br><b>${k.net >= 0 ? 'Sobrou' : 'Faltou'} ${fmt(Math.abs(k.net))}</b></p>
-    <p class="note" style="margin-top:-10px">Contas do mês: faturas que vencem em ${mn} (valor cheio) + débito, Pix e boletos.</p>` : ''}`;
+    ${k.inTotal || k.out ? `<div class="sumc">
+      <div><span>Entrou</span><b class="pos">${fmt(k.inTotal)}</b></div>
+      <div><span>Contas do mês</span><b>− ${fmt(k.out)}</b></div>
+      <div class="tot"><span>${k.net >= 0 ? 'Sobrou' : 'Faltou'}</span><b class="${k.net >= 0 ? 'pos' : 'neg'}">${fmt(Math.abs(k.net))}</b></div>
+    </div>` : ''}`;
   const fix = pendingFixed(ym);
   $('#main').innerHTML = calHtml(list, ym)
     + `<section><h2>Lançamentos de ${mn}</h2>
