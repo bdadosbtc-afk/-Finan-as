@@ -571,10 +571,8 @@ function filterBar() {
     <select id="fa" aria-label="Conta">${o('', 'Todas as contas', S.fa)}${accts().map(a => o(a.id, a.name, S.fa)).join('')}</select>
     ${S.fc || S.fa ? '<button data-act="clearf">Limpar filtro</button>' : ''}</div>`;
 }
-function txTable(list, dateKey = 'date') {
-  if (!list.length) return `<div class="empty">Nenhum lançamento aqui ainda. Toque em + para lançar, ou importe uma fatura em PDF.</div>`;
-  const rows = list.slice().sort((a, b) => (b[dateKey] || b.date).localeCompare(a[dateKey] || a.date) || (b.ts || 0) - (a.ts || 0));
-  return `<table class="stack"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria · conta</th><th class="num">Valor</th></tr></thead><tbody>${rows.map(t => `<tr class="tx${t.planned || t.projected ? ' plan' : ''}" data-id="${esc(t.id)}" tabindex="0"><td class="d">${dBr(t[dateKey] || t.date)}</td><td>${esc(t.desc || catOf(t))} ${txTags(t)}</td><td class="c">${esc(catOf(t))} · ${esc((acct(t.acct) || {}).name || '—')}</td><td class="num">${money(t)}</td></tr>`).join('')}</tbody></table>`;
+function txTable(list) {
+  return list.length ? itemsHtml(list) : '<div class="empty">Nada aqui.</div>';
 }
 
 /* ---------------- Histórico: ações feitas no app, da mais recente para a mais antiga ---------------- */
@@ -608,16 +606,42 @@ function itemsHtml(list) {
     return `<div class="it${t.planned || t.projected ? ' plan' : ''}" data-id="${esc(t.id)}" role="button" tabindex="0"><div><b>${esc(t.desc || catOf(t))}</b><small>${esc(extra)}</small></div>${money(t, false)}</div>`;
   }).join('')}</div>`;
 }
+// Toque nos números do topo do Mês: mostra de onde vem cada um.
+function openSum(kind) {
+  const { ym, s, k } = S.sum || {}; if (!ym) return;
+  const mn = mName(ym), tot = (l, v, cls = '') => `<div class="row"><span><b>${l}</b></span><span class="vl ${cls}"><b>${fmt(v)}</b></span></div>`;
+  const ins = k.list.filter(t => t.type === 'in' || t.type === 'recv');
+  const direct = k.list.filter(t => !C.isCard(acct(t.acct)) && t.type !== 'in' && t.type !== 'recv' && (t.type === 'pay' ? +t.amount : C.billAmount(t)));
+  const dirTot = C.r2(direct.reduce((x, t) => x + (t.type === 'pay' ? +t.amount || 0 : C.billAmount(t)), 0));
+  const inHtml = () => `<h3 class="askh">O que entrou</h3>${itemsHtml(ins)}${tot('Total que entrou', k.inTotal, 'pos')}`;
+  const outHtml = () => `<h3 class="askh">Faturas que vencem em ${mn}</h3>
+    ${k.faturas.length ? `<div class="its">${k.faturas.map(f => `<div class="it" data-bill="${esc(f.acct + '|' + f.due)}" role="button" tabindex="0"><div><b>${esc(f.name)}</b><small>vence ${dBr(f.due)} · toque para ver as compras</small></div><span>${fmt(f.cash)}</span></div>`).join('')}</div>` : '<div class="empty">Nenhuma fatura vence neste mês.</div>'}
+    <h3 class="askh">Débito, Pix e boletos</h3>${direct.length ? itemsHtml(direct) : '<div class="empty">Nada neste mês.</div>'}
+    ${tot('Total de contas do mês', k.out, 'neg')}`;
+  let title, body;
+  if (kind === 'gasto') {
+    const l = s.list.filter(t => C.effect(t).exp);
+    title = `Seus gastos em ${mn}`;
+    body = `<p class="note">Compras feitas no mês (pela data da compra), incluindo parcelas que caem nele.</p>${itemsHtml(l)}${tot('Total', s.exp, 'neg')}`;
+  } else if (kind === 'in') { title = `Entrou em ${mn}`; body = inHtml(); }
+  else if (kind === 'out') { title = `Contas de ${mn}`; body = outHtml(); }
+  else { title = `${k.net >= 0 ? 'Sobrou' : 'Faltou'} em ${mn}`;
+    body = `<div class="sumc" style="margin-top:0"><div><span>Entrou</span><b class="pos">${fmt(k.inTotal)}</b></div><div><span>Contas do mês</span><b>− ${fmt(k.out)}</b></div><div class="tot"><span>${k.net >= 0 ? 'Sobrou' : 'Faltou'}</span><b class="${k.net >= 0 ? 'pos' : 'neg'}">${fmt(Math.abs(k.net))}</b></div></div>${inHtml()}${outHtml()}`; }
+  S.detKey = null; S.detBack = null; S.il = null;
+  $('#detT').textContent = title; $('#detB').innerHTML = body; $('#detB').scrollTop = 0; $('.detw').scrollTop = 0;
+  const d = $('#det'); if (!d.open) d.showModal();
+}
 function renderMes() {
   const ym = curYm(), mn = mName(ym);
   const s = C.compMonth(txFor(ym), ym), list = s.list;
   // Sobrou/faltou pelo caixa: faturas pelo valor cheio (o resto empurrado para o mês seguinte conta aqui, não lá)
   const k = C.cashMonth(txFor(ym).filter(t => !t.rest), accts(), ym);
-  $('#hero').innerHTML = `<p class="hl">Você gastou em ${mn}</p><div class="hbig">${fmt(s.exp)}</div>
+  S.sum = { ym, s, k };
+  $('#hero').innerHTML = `<div class="tapc" data-sum="gasto" role="button" tabindex="0"><p class="hl">Você gastou em ${mn} ›</p><div class="hbig">${fmt(s.exp)}</div></div>
     ${k.inTotal || k.out ? `<div class="sumc">
-      <div><span>Entrou</span><b class="pos">${fmt(k.inTotal)}</b></div>
-      <div><span>Contas do mês</span><b>− ${fmt(k.out)}</b></div>
-      <div class="tot"><span>${k.net >= 0 ? 'Sobrou' : 'Faltou'}</span><b class="${k.net >= 0 ? 'pos' : 'neg'}">${fmt(Math.abs(k.net))}</b></div>
+      <div data-sum="in" role="button" tabindex="0"><span>Entrou ›</span><b class="pos">${fmt(k.inTotal)}</b></div>
+      <div data-sum="out" role="button" tabindex="0"><span>Contas do mês ›</span><b>− ${fmt(k.out)}</b></div>
+      <div class="tot" data-sum="net" role="button" tabindex="0"><span>${k.net >= 0 ? 'Sobrou' : 'Faltou'} ›</span><b class="${k.net >= 0 ? 'pos' : 'neg'}">${fmt(Math.abs(k.net))}</b></div>
     </div>` : ''}`;
   const fix = pendingFixed(ym);
   $('#main').innerHTML = calHtml(list, ym)
@@ -1446,6 +1470,7 @@ function route() {
 }
 document.addEventListener('click', e => {
   const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig, !!fg.dataset.back); return; }
+  const sm = e.target.closest('[data-sum]'); if (sm) { openSum(sm.dataset.sum); return; }
   const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel],[data-facct],[data-bill],[data-cacct],[data-sacct]');
   if (!el) return;
   if (el.dataset.facct) { S.fa = S.fa === el.dataset.facct ? '' : el.dataset.facct; if ($('#det').open) $('#det').close(); render(); return; }
@@ -1509,7 +1534,7 @@ document.addEventListener('click', e => {
   else if (act === 'csvcopy') navigator.clipboard.writeText(csvRows()).then(() => toast('CSV copiado'), () => toast('Não deu para copiar; use Baixar CSV.'));
   else if (act === 'logout') store.logout();
 });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.tx,[data-fig],.it')) e.target.click(); if (e.key === 'Enter' && e.target.id === 'pw') openPdf(e.target.value); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.tx,[data-fig],.it,[data-sum]')) e.target.click(); if (e.key === 'Enter' && e.target.id === 'pw') openPdf(e.target.value); });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { S.q = e.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(S.mode === 'comp' ? C.compMonth(txFor(curYm()), curYm()).list : C.cashMonth(txFor(curYm()), accts(), curYm()).list, S.mode === 'cash' ? 'payDate' : 'date'); }
   if (e.target.dataset.pp) S.imp.items[+e.target.dataset.pp].person = e.target.value;
