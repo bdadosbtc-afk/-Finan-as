@@ -232,6 +232,7 @@ function flushLog() {
   const ts = Date.now();
   const e = { id: ts.toString(36) + Math.random().toString(36).slice(2, 6), ts, text, lines: lines.length > 1 || (L.why && lines[0] !== text) ? lines.slice(0, 80) : [] };
   if (lines.length > 80) e.lines.push(`… e mais ${lines.length - 80}`);
+  const ids = [...L.add.map(t => t.id), ...L.edit.map(x => x[1].id)].slice(0, 200); if (ids.length) e.ids = ids;
   store.putLog(e);
 }
 window.addEventListener('pagehide', () => { if (logPend) { clearTimeout(logT); flushLog(); } });
@@ -533,7 +534,7 @@ function setHeader() {
   const v = S.view, ym = curYm();
   $('#monthNav').hidden = v !== 'mes';
   $('#now').hidden = ym === today().slice(0, 7);
-  $('#period').textContent = cap(mName(ym)) + (ym.slice(0, 4) === today().slice(0, 4) ? '' : ' ' + ym.slice(0, 4));
+  $('#period').textContent = cap(mName(ym)) + (ym.slice(0, 4) === today().slice(0, 4) ? '' : ' ' + ym.slice(0, 4)) + ' ▾';
   document.querySelectorAll('#tabs a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + v) || a.setAttribute('aria-current', a.getAttribute('href') === '#' + v ? 'page' : 'false'));
   document.querySelectorAll('#tabs a').forEach(a => { if (a.getAttribute('href') === '#' + v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   $('#add').hidden = v === 'mais' || v === 'hist' || !!S.imp;
@@ -588,8 +589,9 @@ function renderHist() {
   for (const e of shown) {
     const k = dayKey(e.ts);
     if (k !== cur) { if (cur) html += '</div>'; html += `<h3 class="askh">${esc(dayName(k))}</h3><div class="hlog">`; cur = k; }
-    const ls = e.lines || [];
-    html += ls.length
+    const ls = e.lines || [], live = (e.ids || []).some(id => S.txs.has(id));
+    html += live ? `<div class="hact" data-hlog="${esc(e.id)}" role="button" tabindex="0" style="cursor:pointer"><span class="d">${hm(e.ts)}</span><span>${esc(e.text)} ›</span></div>`
+      : ls.length
       ? `<details class="hact"><summary><span class="d">${hm(e.ts)}</span><span>${esc(e.text)}<br><small class="note">${ls.length} ${ls.length === 1 ? 'detalhe' : 'detalhes'} · toque para ver</small></span></summary><ul>${ls.map(l => `<li>${esc(l)}</li>`).join('')}</ul></details>`
       : `<div class="hact"><span class="d">${hm(e.ts)}</span><span>${esc(e.text)}</span></div>`;
   }
@@ -630,6 +632,28 @@ function openSum(kind) {
   S.detKey = null; S.detBack = null; S.il = null;
   $('#detT').textContent = title; $('#detB').innerHTML = body; $('#detB').scrollTop = 0; $('.detw').scrollTop = 0;
   const d = $('#det'); if (!d.open) d.showModal();
+}
+function showDet(title, body) {
+  S.detKey = null; S.detBack = null; S.il = null;
+  $('#detT').textContent = title; $('#detB').innerHTML = body; $('#detB').scrollTop = 0; $('.detw').scrollTop = 0;
+  const d = $('#det'); if (!d.open) d.showModal();
+}
+// Toque no nome do mês: escolhe o mês, vendo quanto gastou em cada um.
+function openMonths(y) {
+  const rows = [];
+  for (let m = 1; m <= 12; m++) { const ym = y + '-' + C.pad(m); rows.push({ ym, v: C.compMonth(txFor(ym), ym).exp }); }
+  const mx = Math.max(1, ...rows.map(r => r.v));
+  showDet('Escolha o mês', `<div class="tools" style="justify-content:space-between"><button data-myear="${+y - 1}">‹ ${+y - 1}</button><b>${y}</b><button data-myear="${+y + 1}">${+y + 1} ›</button></div>
+    <div class="its">${rows.map(r => `<div class="it${r.ym === curYm() ? ' cur' : ''}" data-ym="${r.ym}" role="button" tabindex="0"><div><b>${cap(mName(r.ym))}</b><div class="mt" style="width:min(160px,40vw);height:6px;margin-top:6px"><i style="width:${(r.v / mx * 100).toFixed(1)}%"></i></div></div><span>${r.v ? fmt(r.v) : '—'}</span></div>`).join('')}</div>
+    <p class="note">Quanto você gastou em cada mês. Toque para abrir.</p>`);
+}
+// Toque no nome do cartão (Faturas): compras dele no mês e os dias de fechamento/vencimento.
+function openCard(id) {
+  const a = acct(id), ym = today().slice(0, 7); if (!a) return;
+  const l = C.compMonth(txFor(ym), ym).list.filter(t => t.acct === id && C.effect(t).exp);
+  showDet(a.name, `<div class="sumc" style="margin-top:0"><div><span>Fecha todo dia</span><b>${a.closeDay || 30}</b></div><div><span>Vence todo dia</span><b>${a.dueDay || 10}</b></div></div>
+    <div class="tools"><button data-act="editcard">Mudar esses dias</button></div>
+    <h3 class="askh">Compras de ${mName(ym)} neste cartão</h3>${txTable(l)}`);
 }
 function renderMes() {
   const ym = curYm(), mn = mName(ym);
@@ -687,9 +711,9 @@ function renderFat() {
   const more = x => x.est && x.est > x.cash + 1;
   const val = x => x.state === 'past' ? `<span>${fmt(x.total)}</span>` : more(x) ? `<span class="neg vv">${fmt(x.cash)}<small>deve chegar a ${fmt(x.est)}</small></span>` : `<span class="neg">${fmt(x.cash)}</span>`;
   const st = x => x.state === 'past' ? (S.txs.get(restId(x.acct, x.due)) ? `venceu ${dBr(x.due)} · pagou só uma parte` : `venceu ${dBr(x.due)} · toque se pagou só uma parte`) : x.state === 'closed' ? 'fechada · valor final' : x.state === 'open' ? `aberta · fecha ${dBr(x.close)}` : 'por enquanto só parcelas';
-  $('#hero').innerHTML = next ? `<p class="hl">Próxima fatura: ${esc(next.name)}, vence ${dBr(next.due)}</p><div class="hbig">${fmt(next.cash)}</div>
+  $('#hero').innerHTML = next ? `<div class="tapc" data-bill="${esc(next.acct + '|' + next.due)}" role="button" tabindex="0"><p class="hl">Próxima fatura: ${esc(next.name)}, vence ${dBr(next.due)} ›</p><div class="hbig">${fmt(next.cash)}</div></div>
     <p class="sub">${next.state === 'closed' ? 'Já fechou: esse é o valor final.' : more(next) ? `Ainda está aberta: deve fechar perto de ${fmt(next.est)}.` : 'Ainda está aberta: o valor pode subir.'}</p>` : `<h1>Faturas</h1>`;
-  $('#main').innerHTML = alertsHtml(['imp']) + (cards.length ? cards.map(a => `<section><h2>${esc(a.name)}</h2><div class="its">${by[a.id].map(x => `<div class="it${x.state === 'past' ? ' plan' : ''}" data-bill="${esc(x.acct + '|' + x.due)}" role="button" tabindex="0"><div><b>${cap(mName(x.due.slice(0, 7)))} · vence ${dBr(x.due)}</b><small>${st(x)}</small></div>${val(x)}</div>`).join('')}</div></section>`).join('')
+  $('#main').innerHTML = alertsHtml(['imp']) + (cards.length ? cards.map(a => `<section><h2 class="tapc" data-card="${esc(a.id)}" role="button" tabindex="0">${esc(a.name)} ›</h2><div class="its">${by[a.id].map(x => `<div class="it${x.state === 'past' ? ' plan' : ''}" data-bill="${esc(x.acct + '|' + x.due)}" role="button" tabindex="0"><div><b>${cap(mName(x.due.slice(0, 7)))} · vence ${dBr(x.due)}</b><small>${st(x)}</small></div>${val(x)}</div>`).join('')}</div></section>`).join('')
     + `<p class="note">Para a fatura aberta ficar em dia, lance as compras pelo + → <b>Por print</b> (print da fatura aberta no app do banco), sem esperar ela fechar. O "deve chegar a" usa a média das compras novas das últimas 3 faturas.</p>`
     : '<div class="empty">Nenhuma fatura de cartão nos próximos meses.</div>');
 }
@@ -1471,6 +1495,10 @@ function route() {
 document.addEventListener('click', e => {
   const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig, !!fg.dataset.back); return; }
   const sm = e.target.closest('[data-sum]'); if (sm) { openSum(sm.dataset.sum); return; }
+  const hl = e.target.closest('[data-hlog]'); if (hl) { const en = (S.log || []).find(x => x.id === hl.dataset.hlog); if (en) { const l = en.ids.map(id => S.txs.get(id)).filter(Boolean); showDet(en.text, `${(en.lines || []).length > 1 ? `<details class="dg"><summary><span>O que mudou (${en.lines.length})</span></summary><ul>${en.lines.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}<h3 class="askh">Lançamentos (toque para editar)</h3>${txTable(l)}`); } return; }
+  const cd = e.target.closest('[data-card]'); if (cd) { openCard(cd.dataset.card); return; }
+  const my = e.target.closest('[data-myear]'); if (my) { openMonths(my.dataset.myear); return; }
+  if (e.target.closest('#period')) { openMonths(curYm().slice(0, 4)); return; }
   const el = e.target.closest('[data-act],[data-cat],[data-id],[data-ym],[data-recv],[data-edit],[data-delacct],[data-catdel],[data-facct],[data-bill],[data-cacct],[data-sacct]');
   if (!el) return;
   if (el.dataset.facct) { S.fa = S.fa === el.dataset.facct ? '' : el.dataset.facct; if ($('#det').open) $('#det').close(); render(); return; }
@@ -1492,7 +1520,7 @@ document.addEventListener('click', e => {
     openForm(t); return;
   }
   if (el.dataset.edit) { const t = S.txs.get(el.dataset.edit); if (t) openForm(t); return; }
-  if (el.dataset.ym) { S.cur = el.dataset.ym; location.hash = '#mes'; return; }
+  if (el.dataset.ym) { S.cur = el.dataset.ym; if ($('#det').open) $('#det').close(); if (location.hash === '#mes') render(); else location.hash = '#mes'; return; }
   if (el.dataset.recv) { openForm(null, { type: 'recv', person: el.dataset.recv }); return; }
   if (el.dataset.delacct) { askDelAcct(el.dataset.delacct); return; }
   if (el.dataset.catdel) { askDelCat(el.dataset.catdel, el.dataset.name); return; }
@@ -1525,6 +1553,7 @@ document.addEventListener('click', e => {
   else if (act === 'restform') restForm(el.dataset.k, el.dataset.total);
   else if (act === 'restsave') restSave(el.dataset.k);
   else if (act === 'restdel') { const t = S.txs.get(el.dataset.k); if (t) { why('Desfez o pagamento parcial: ' + t.desc); del(t.id); const k = t.target.acct + '|' + t.target.due; toast('Desfeito'); setTimeout(() => openBill(k), 50); } }
+  else if (act === 'editcard') { $('#det').close(); location.hash = '#mais'; }
   else if (act === 'histmore') { S.hn = (S.hn || 0) + 1; render(); }
   else if (act === 'addcat') addCat(el.dataset.k);
   else if (act === 'delcatok') doDelCat(el.dataset.k, el.dataset.name, $('#delTo').value);
@@ -1534,7 +1563,7 @@ document.addEventListener('click', e => {
   else if (act === 'csvcopy') navigator.clipboard.writeText(csvRows()).then(() => toast('CSV copiado'), () => toast('Não deu para copiar; use Baixar CSV.'));
   else if (act === 'logout') store.logout();
 });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.tx,[data-fig],.it,[data-sum]')) e.target.click(); if (e.key === 'Enter' && e.target.id === 'pw') openPdf(e.target.value); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr.tx,[data-fig],.it,[data-sum],[data-card],#period,.tapc,[data-hlog]')) e.target.click(); if (e.key === 'Enter' && e.target.id === 'pw') openPdf(e.target.value); });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { S.q = e.target.value; const l = $('#list'); if (l) l.innerHTML = listHtml(S.mode === 'comp' ? C.compMonth(txFor(curYm()), curYm()).list : C.cashMonth(txFor(curYm()), accts(), curYm()).list, S.mode === 'cash' ? 'payDate' : 'date'); }
   if (e.target.dataset.pp) S.imp.items[+e.target.dataset.pp].person = e.target.value;
