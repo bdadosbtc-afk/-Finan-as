@@ -602,7 +602,8 @@ function renderHist() {
 
 function itemsHtml(list) {
   if (!list.length) return '<div class="empty">Nada lançado neste mês ainda. Toque no + para lançar.</div>';
-  const rows = list.slice().sort((a, b) => b.date.localeCompare(a.date) || (b.ts || 0) - (a.ts || 0));
+  const v = t => Math.abs(+t.amount || 0), byDate = (a, b) => b.date.localeCompare(a.date) || (b.ts || 0) - (a.ts || 0);
+  const rows = list.slice().sort(S.sort === 'big' ? (a, b) => v(b) - v(a) || byDate(a, b) : S.sort === 'small' ? (a, b) => v(a) - v(b) || byDate(a, b) : byDate);
   return `<div class="its">${rows.map(t => {
     const a = acct(t.acct), extra = [dBr(t.date), a ? a.name : '', t.inst ? `parcela ${t.inst.n}/${t.inst.t}` : '', t.planned || t.projected ? 'previsto' : '', t.type === 'third' ? 'de ' + (t.person || 'outra pessoa') : '', t.type === 'roll' ? 'rolagem' : '', t.type === 'out' && t.amount < 0 ? 'estorno' : ''].filter(Boolean).join(' · ');
     return `<div class="it${t.planned || t.projected ? ' plan' : ''}" data-id="${esc(t.id)}" role="button" tabindex="0"><div><b>${esc(t.desc || catOf(t))}</b><small>${esc(extra)}</small></div>${money(t, false)}</div>`;
@@ -670,6 +671,7 @@ function renderMes() {
   const fix = pendingFixed(ym);
   $('#main').innerHTML = calHtml(list, ym)
     + `<section><h2>Lançamentos de ${mn}</h2>
+    <div class="seg sortseg" role="group" aria-label="Ordenar">${[['', 'Mais recentes'], ['big', 'Maior valor'], ['small', 'Menor valor']].map(([k, l]) => `<button data-sort="${k}" aria-pressed="${(S.sort || '') === k}">${l}</button>`).join('')}</div>
     ${fix.length ? `<div class="fixbar"><span>${fix.length} conta${fix.length > 1 ? 's' : ''} fixa${fix.length > 1 ? 's' : ''} do mês passado ainda não lançada${fix.length > 1 ? 's' : ''} (${esc(fix.slice(0, 3).map(t => t.desc || t.cat).join(', '))}${fix.length > 3 ? '…' : ''}).</span><button data-act="fixed">Lançar</button></div>` : ''}
     ${itemsHtml(list)}</section>`;
 }
@@ -1521,6 +1523,7 @@ function route() {
 }
 document.addEventListener('click', e => {
   const fg = e.target.closest('[data-fig]'); if (fg) { openDet(fg.dataset.fig, !!fg.dataset.back); return; }
+  const so = e.target.closest('[data-sort]'); if (so) { S.sort = so.dataset.sort; try { localStorage.setItem('financas.sort', S.sort); } catch (_) { } render(); return; }
   const sm = e.target.closest('[data-sum]'); if (sm) { openSum(sm.dataset.sum); return; }
   const hl = e.target.closest('[data-hlog]'); if (hl) { const en = (S.log || []).find(x => x.id === hl.dataset.hlog); if (en) { const l = en.ids.map(id => S.txs.get(id)).filter(Boolean); showDet(en.text, `${(en.lines || []).length > 1 ? `<details class="dg"><summary><span>O que mudou (${en.lines.length})</span></summary><ul>${en.lines.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}<h3 class="askh">Lançamentos (toque para editar)</h3>${txTable(l)}`); } return; }
   const cd = e.target.closest('[data-card]'); if (cd) { openCard(cd.dataset.card); return; }
@@ -1681,6 +1684,7 @@ window.addEventListener('online', () => status('Sincronizando…'));
 window.addEventListener('offline', () => status('Sem internet · salvo no aparelho'));
 
 S.cur = today().slice(0, 7);
+try { S.sort = localStorage.getItem('financas.sort') || ''; } catch (_) { }
 store = new URLSearchParams(location.search).has('local') ? localStore() : fireStore();
 { const b = store.batch, c = store.putCfg;
   store.batch = (puts = [], dels = []) => { logTx(puts, dels); return b(puts, dels); };
