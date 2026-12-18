@@ -318,6 +318,7 @@ export function hash(s) {
 export function parseVal(s) {
   s = String(s ?? '').replace(/[^\d,.\-−]/g, '').replace('−', '-');
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); // 1.000 = mil
   const n = parseFloat(s);
   return isFinite(n) ? r2(n) : NaN;
 }

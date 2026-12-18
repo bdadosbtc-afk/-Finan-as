@@ -768,6 +768,31 @@ function restForm(key, total) {
     <button class="go" data-act="restsave" data-k="${esc(key)}">Salvar</button></div>`;
   $('#rPaid').focus();
 }
+// Igualar ao banco: a diferença entre o valor do app do banco e o do app vira um ajuste nesta fatura
+// (some sozinho quando a fatura for importada em PDF).
+const adjId = (id, due) => 'adj_' + id + '_' + due;
+function billTotal(id, due) {
+  const c = C.cashMonth(txFor(due.slice(0, 7)), accts(), due.slice(0, 7)), f = c.faturas.find(x => x.acct === id && x.due === due);
+  return f ? f.total : 0;
+}
+function syncForm(key) {
+  const [id, due] = key.split('|'), a = acct(id), cur = S.txs.get(adjId(id, due));
+  $('#restBox').outerHTML = `<div id="restBox" class="card" style="margin-top:12px;display:grid;gap:10px">
+    <label>Valor desta fatura agora no app do ${esc(a.name)}<input id="sVal" inputmode="decimal" placeholder="0,00"></label>
+    <p class="note" id="sMsg" style="margin:0">Abra o app do banco e copie o valor da fatura que vence ${dBr(due)} (aberta ou fechada). O que faltar aqui vira "compras ainda não lançadas". Quando você importar o PDF dessa fatura, esse ajuste é trocado pelas compras de verdade.${cur ? ` Ajuste atual: ${fmt(cur.amount)}.` : ''}</p>
+    <button class="go" data-act="syncsave" data-k="${esc(key)}">Igualar</button></div>`;
+  $('#sVal').focus();
+}
+function syncSave(key) {
+  const [id, due] = key.split('|'), a = acct(id), bank = C.parseVal($('#sVal').value);
+  if (!(bank >= 0)) { $('#sMsg').textContent = 'Digite o valor que aparece no app do banco.'; return; }
+  const old = S.txs.get(adjId(id, due)), base = C.r2(billTotal(id, due) - (old ? old.amount : 0)), diff = C.r2(bank - base);
+  if (diff < -0.01) { $('#sMsg').innerHTML = `<b>O app está com ${fmt(-diff)} a mais que o banco.</b> Veja as compras desta fatura logo abaixo: pode ter algo lançado duas vezes, no cartão errado ou ainda não processado pelo banco.`; if (old) del(old.id); return; }
+  why(`Igualou a fatura ${a.name} de ${dBr(due)} ao app do banco: ${fmt(bank)}`);
+  if (diff <= 0.01) { if (old) del(old.id); toast('A fatura já estava igual ao banco'); }
+  else { put({ id: adjId(id, due), type: 'out', acct: id, amount: diff, date: today() < due ? today() : due, payDate: due, cat: 'Outros', desc: 'Compras ainda não lançadas (ajuste pelo app do banco)', adj: true, ts: Date.now() }); toast(`Fatura igualada: ${fmt(diff)} de compras ainda não lançadas`); }
+  setTimeout(() => openBill(key), 50);
+}
 function restSave(key) {
   const [id, due] = key.split('|'), a = acct(id), tot = C.parseVal($('#rTot').value), paid = C.parseVal($('#rPaid').value);
   const rest = C.r2(tot - paid);
@@ -789,7 +814,7 @@ function openBill(key) {
     ${rest ? `<div class="row"><span>Você pagou</span><span class="vl">${fmt(rest.paidPart)}</span></div><div class="row"><span><b>Ficou para a fatura de ${mName(rest.payDate.slice(0, 7))}</b></span><span class="vl neg"><b>${fmt(rest.amount)}</b></span></div>
       <div class="tools" style="margin-top:10px"><button data-act="restdel" data-k="${esc(rest.id)}">Desfazer: paguei tudo</button></div>`
     : `<div class="row"><span><b>Falta pagar</b></span><span class="vl neg"><b>${fmt(f.cash)}</b></span></div>
-      <div id="restBox" class="tools" style="margin-top:10px"><button data-act="restform" data-k="${esc(key)}" data-total="${f.total}">Paguei só uma parte</button></div>`}
+      <div id="restBox" class="tools" style="margin-top:10px">${due >= today() ? `<button class="go" data-act="syncform" data-k="${esc(key)}">Igualar ao app do banco</button>` : ''}<button data-act="restform" data-k="${esc(key)}" data-total="${f.total}">Paguei só uma parte</button></div>`}
     <h3 class="askh">Compras desta fatura (${items.length})</h3>${txTable(items, 'date')}
     ${pays.length ? `<h3 class="askh">Pagamentos antecipados e rolagens</h3>${txTable(pays, 'date')}` : ''}
 `;
@@ -1205,6 +1230,8 @@ function doImport() {
     const bank = (accts().find(x => x.type === 'bank') || accts()[0]).id;
     puts.push({ id: 'p_' + C.hash(a.id + '|' + f.due), type: 'pay', amount: f.prepaid.amount, date: f.prepaid.date, payDate: f.prepaid.date, acct: bank, desc: 'Adiantamento da fatura ' + a.name + ' de ' + dBr(f.due), target: { kind: 'fatura', acct: a.id, due: f.due }, src: 'fatura', ts: Date.now() });
   }
+  // a fatura importada substitui o ajuste feito à mão pelo valor do banco
+  if (!f.statement && f.due) for (const t of txArr) if (t.adj && t.acct === a.id && t.payDate && Math.abs(new Date(t.payDate) - new Date(f.due)) <= 6 * 864e5) dels.push(t.id);
   why(f.statement ? `Importou o extrato ${a.name}` : `Importou a fatura ${a.name} (vencimento ${dBr(f.due)})`);
   store.batch(puts, dels);
   if (f.statement && !a.bank) { S.cfg.accounts = accts().map(x => x.id === a.id ? { ...x, bank: f.bank } : x); learned = true; }
@@ -1550,6 +1577,8 @@ document.addEventListener('click', e => {
   else if (act === 'mdown') moveMes(el.dataset.k, 1);
   else if (act === 'mreset') { delete S.cfg.mesOrder; delete S.cfg.mesHide; store.putCfg(S.cfg); toast('Ordem padrão'); render(); }
   else if (act === 'impskip') { S.cfg.impSkip = { ...(S.cfg.impSkip || {}), [el.dataset.aid]: el.dataset.due }; store.putCfg(S.cfg); toast('Lembrete dispensado até a próxima fatura'); render(); }
+  else if (act === 'syncform') syncForm(el.dataset.k);
+  else if (act === 'syncsave') syncSave(el.dataset.k);
   else if (act === 'restform') restForm(el.dataset.k, el.dataset.total);
   else if (act === 'restsave') restSave(el.dataset.k);
   else if (act === 'restdel') { const t = S.txs.get(el.dataset.k); if (t) { why('Desfez o pagamento parcial: ' + t.desc); del(t.id); const k = t.target.acct + '|' + t.target.due; toast('Desfeito'); setTimeout(() => openBill(k), 50); } }
