@@ -692,6 +692,29 @@ function avgNew(a, td) {
   }
   return vals.length ? C.r2(vals.reduce((x, v) => x + v, 0) / vals.length) : 0;
 }
+// Compras parceladas que ainda têm parcelas para pagar, por cartão.
+function openParc() {
+  const td = today(), g = {};
+  for (const t of txArr) {
+    if (!t.inst || t.inst.t < 2 || !C.billAmount(t)) continue;
+    const k = t.acct + '|' + (t.inst.g || ((t.desc || '').replace(/\s*-?\s*parcela.*$/i, '') + '|' + t.inst.t + '|' + Math.round(t.amount)));
+    (g[k] = g[k] || []).push(t);
+  }
+  const rows = Object.values(g).map(l => {
+    const left = l.filter(t => (t.payDate || t.date) >= td).sort((a, b) => a.inst.n - b.inst.n);
+    if (!left.length) return null;
+    const last = left[left.length - 1], t0 = left[0];
+    return { t: t0, acct: t0.acct, desc: (t0.desc || catOf(t0)).replace(/\s*-?\s*parcela\s*\d+\/\d+$/i, ''), n: t0.inst.n, tt: t0.inst.t, left: left.length, per: t0.amount, rest: C.r2(left.reduce((x, t) => x + C.billAmount(t), 0)), end: last.payDate || last.date };
+  }).filter(Boolean);
+  const total = C.r2(rows.reduce((x, r) => x + r.rest, 0));
+  const by = {}; for (const r of rows) (by[r.acct] = by[r.acct] || []).push(r);
+  const body = rows.length ? `<div class="sumc" style="margin-top:0"><div class="tot"><span>Falta pagar em parcelas</span><b class="neg">${fmt(total)}</b></div></div>
+    ${accts().filter(a => by[a.id]).map(a => { const l = by[a.id].sort((x, y) => y.rest - x.rest), st = C.r2(l.reduce((x, r) => x + r.rest, 0));
+      return `<h3 class="askh">${esc(a.name)} · ${fmt(st)}</h3><div class="its">${l.map(r => `<div class="it" data-id="${esc(r.t.id)}" role="button" tabindex="0"><div><b>${esc(r.desc)}</b><small>faltam ${r.left} de ${r.tt} · ${fmt(r.per)} por mês · última em ${MES3[+r.end.slice(5, 7) - 1]}/${r.end.slice(2, 4)}</small></div><span>${fmt(r.rest)}</span></div>`).join('')}</div>`; }).join('')}
+    <p class="note">Só aparecem as parcelas que o app conhece: as que vieram das faturas importadas ou que você lançou parcelado.</p>`
+    : '<div class="empty">Nenhuma compra parcelada com parcelas a pagar.</div>';
+  showDet('Parcelados', body);
+}
 function renderFat() {
   const td = today(), from = td.slice(0, 7), f = C.forecast(txArr, accts(), from, 7);
   const by = {};
@@ -715,7 +738,7 @@ function renderFat() {
   const st = x => x.state === 'past' ? (S.txs.get(restId(x.acct, x.due)) ? `venceu ${dBr(x.due)} · pagou só uma parte` : `venceu ${dBr(x.due)} · toque se pagou só uma parte`) : x.state === 'closed' ? 'fechada · valor final' : x.state === 'open' ? `aberta · fecha ${dBr(x.close)}` : 'por enquanto só parcelas';
   $('#hero').innerHTML = next ? `<div class="tapc" data-bill="${esc(next.acct + '|' + next.due)}" role="button" tabindex="0"><p class="hl">Próxima fatura: ${esc(next.name)}, vence ${dBr(next.due)} ›</p><div class="hbig">${fmt(next.cash)}</div></div>
     <p class="sub">${next.state === 'closed' ? 'Já fechou: esse é o valor final.' : more(next) ? `Ainda está aberta: deve fechar perto de ${fmt(next.est)}.` : 'Ainda está aberta: o valor pode subir.'}</p>` : `<h1>Faturas</h1>`;
-  $('#main').innerHTML = alertsHtml(['imp']) + (cards.length ? cards.map(a => `<section><h2 class="tapc" data-card="${esc(a.id)}" role="button" tabindex="0">${esc(a.name)} ›</h2><div class="its">${by[a.id].map(x => `<div class="it${x.state === 'past' ? ' plan' : ''}" data-bill="${esc(x.acct + '|' + x.due)}" role="button" tabindex="0"><div><b>${cap(mName(x.due.slice(0, 7)))} · vence ${dBr(x.due)}</b><small>${st(x)}</small></div>${val(x)}</div>`).join('')}</div></section>`).join('')
+  $('#main').innerHTML = alertsHtml(['imp']) + `<div class="its" style="margin-bottom:28px"><div class="it" data-act="parc" role="button" tabindex="0"><div><b>Parcelados ›</b><small>O que falta pagar das compras parceladas</small></div></div></div>` + (cards.length ? cards.map(a => `<section><h2 class="tapc" data-card="${esc(a.id)}" role="button" tabindex="0">${esc(a.name)} ›</h2><div class="its">${by[a.id].map(x => `<div class="it${x.state === 'past' ? ' plan' : ''}" data-bill="${esc(x.acct + '|' + x.due)}" role="button" tabindex="0"><div><b>${cap(mName(x.due.slice(0, 7)))} · vence ${dBr(x.due)}</b><small>${st(x)}</small></div>${val(x)}</div>`).join('')}</div></section>`).join('')
     + `<p class="note">Para a fatura aberta ficar em dia, lance as compras pelo + → <b>Por print</b> (print da fatura aberta no app do banco), sem esperar ela fechar. O "deve chegar a" usa a média das compras novas das últimas 3 faturas.</p>`
     : '<div class="empty">Nenhuma fatura de cartão nos próximos meses.</div>');
 }
@@ -1580,6 +1603,7 @@ document.addEventListener('click', e => {
   else if (act === 'mdown') moveMes(el.dataset.k, 1);
   else if (act === 'mreset') { delete S.cfg.mesOrder; delete S.cfg.mesHide; store.putCfg(S.cfg); toast('Ordem padrão'); render(); }
   else if (act === 'impskip') { S.cfg.impSkip = { ...(S.cfg.impSkip || {}), [el.dataset.aid]: el.dataset.due }; store.putCfg(S.cfg); toast('Lembrete dispensado até a próxima fatura'); render(); }
+  else if (act === 'parc') openParc();
   else if (act === 'syncform') syncForm(el.dataset.k);
   else if (act === 'syncsave') syncSave(el.dataset.k);
   else if (act === 'restform') restForm(el.dataset.k, el.dataset.total);
