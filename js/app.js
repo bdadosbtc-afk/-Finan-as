@@ -75,7 +75,7 @@ function normCfg(c) {
     accounts: Array.isArray(c && c.accounts) && c.accounts.length ? c.accounts : DEFAULT_ACCTS,
     budgets: (c && c.budgets) || {}, rules: (c && c.rules) || {}, cash: (c && c.cash) || null, balances: (c && c.balances) || {}, loans: (c && c.loans) || [], migVeic: !!(c && c.migVeic), migVeic3: !!(c && c.migVeic3),
     ...(c && Array.isArray(c.catsOut) && c.catsOut.length ? { catsOut: c.catsOut } : {}), ...(c && Array.isArray(c.catsIn) && c.catsIn.length ? { catsIn: c.catsIn } : {}),
-    ...(c && c.groups ? { groups: c.groups } : {}), ...(c && c.catMap ? { catMap: c.catMap } : {}), ...(c && c.impSkip ? { impSkip: c.impSkip } : {}), ...(c && c.ilAcct ? { ilAcct: c.ilAcct } : {}), ...(c && Array.isArray(c.mesOrder) ? { mesOrder: c.mesOrder } : {}), ...(c && Array.isArray(c.mesHide) ? { mesHide: c.mesHide } : {}),
+    ...(c && c.groups ? { groups: c.groups } : {}), ...(c && c.catMap ? { catMap: c.catMap } : {}), ...(c && c.impSkip ? { impSkip: c.impSkip } : {}), ...(c && c.ilAcct ? { ilAcct: c.ilAcct } : {}), ...(c && Array.isArray(c.mesOrder) ? { mesOrder: c.mesOrder } : {}), ...(c && Array.isArray(c.mesHide) ? { mesHide: c.mesHide } : {}), ...(c && c.plan ? { plan: c.plan } : {}),
   };
 }
 
@@ -656,13 +656,32 @@ function openCard(id) {
     <div class="tools"><button data-act="editcard">Mudar esses dias</button></div>
     <h3 class="askh">Compras de ${mName(ym)} neste cartão</h3>${txTable(l)}`);
 }
+// Empréstimo: entra o dinheiro na conta e as parcelas ficam previstas nos meses seguintes.
+function openLoan() {
+  const banks = accts().filter(a => !C.isCard(a));
+  showDet('Empréstimo', `<div style="display:grid;gap:10px">
+    <label>Quanto caiu na conta (R$)<input id="lVal" inputmode="decimal" placeholder="0,00"></label>
+    <div class="two"><label>Número de parcelas<input id="lN" type="number" min="1" max="96" value="10"></label><label>Valor da parcela (R$)<input id="lP" inputmode="decimal" placeholder="0,00"></label></div>
+    <div class="two"><label>Data que caiu o dinheiro<input id="lD" type="date" value="${today()}"></label><label>Data da 1ª parcela<input id="lD1" type="date"></label></div>
+    <div class="two"><label>Banco<input id="lB" maxlength="30" placeholder="Ex.: Nubank"></label><label>Conta onde caiu e de onde sai a parcela<select id="lA">${banks.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label></div>
+    <p class="note" id="lMsg" style="margin:0">As parcelas entram como previstas, uma por mês, no mesmo dia da 1ª.</p>
+    <button class="go" data-act="loansave2">Salvar empréstimo</button></div>`);
+}
+function saveLoan() {
+  const v = C.parseVal($('#lVal').value), n = +$('#lN').value, pv = C.parseVal($('#lP').value), d = $('#lD').value, d1 = $('#lD1').value, a = $('#lA').value, bank = $('#lB').value.trim() || 'banco';
+  if (!(v > 0) || !(n >= 1) || !(pv > 0) || !d || !d1) { $('#lMsg').textContent = 'Preencha o valor, as parcelas, o valor da parcela e as datas.'; return; }
+  const g = 'emp' + Date.now().toString(36), day = +d1.slice(8, 10), puts = [{ id: g, type: 'in', acct: a, amount: v, date: d, payDate: d, cat: catsIn().includes('Outros') ? 'Outros' : catsIn()[0], desc: `Empréstimo ${bank}`, ts: Date.now() }];
+  for (let k = 1; k <= n; k++) { const dt = C.dayIn(C.addMonths(d1.slice(0, 7), k - 1), day); puts.push({ id: g + '_' + k, type: 'out', acct: a, amount: pv, date: dt, payDate: dt, cat: 'Outros', desc: `Parcela do empréstimo ${bank}`, inst: { n: k, t: n, g: C.hash(g) }, planned: true, ts: Date.now() }); }
+  why(`Lançou empréstimo ${bank}: ${fmt(v)} em ${n}x de ${fmt(pv)}`);
+  store.batch(puts, []); $('#det').close(); toast(`Empréstimo lançado: ${n} parcelas de ${fmt(pv)}`);
+}
 function renderMes() {
   const ym = curYm(), mn = mName(ym);
   const s = C.compMonth(txFor(ym), ym), list = s.list;
   // Sobrou/faltou pelo caixa: faturas pelo valor cheio (o resto empurrado para o mês seguinte conta aqui, não lá)
   const k = C.cashMonth(txFor(ym).filter(t => !t.rest), accts(), ym);
   S.sum = { ym, s, k };
-  $('#hero').innerHTML = `<div class="tapc" data-sum="gasto" role="button" tabindex="0"><p class="hl">Você gastou em ${mn} ›</p><div class="hbig">${fmt(s.exp)}</div></div>
+  $('#hero').innerHTML = `${S.cfg.plan ? '<button class="planbtn" data-act="plan">📋 Meu plano ›</button>' : ''}<div class="tapc" data-sum="gasto" role="button" tabindex="0"><p class="hl">Você gastou em ${mn} ›</p><div class="hbig">${fmt(s.exp)}</div></div>
     ${k.inTotal || k.out ? `<div class="sumc">
       <div data-sum="in" role="button" tabindex="0"><span>Entrou ›</span><b class="pos">${fmt(k.inTotal)}</b></div>
       <div data-sum="out" role="button" tabindex="0"><span>Contas do mês ›</span><b>− ${fmt(k.out)}</b></div>
@@ -963,6 +982,10 @@ function renderMais() {
     ${accts().map(a => acctForm(a)).join('')}
     <div class="tools"><button data-act="newacct">Adicionar cartão ou conta</button></div></section>
     <section><details><summary class="sumh">Categorias</summary>${catsHtml()}</details></section>
+    <section><h2>Meu plano</h2>
+    <p class="note">Escreva aqui o seu plano. Ele aparece no topo da tela do Mês e fica salvo só na sua conta.</p>
+    <textarea id="planTxt" rows="10" aria-label="Meu plano">${esc(S.cfg.plan || '')}</textarea>
+    <div class="tools" style="margin-top:8px"><button class="go" data-act="plansave">Salvar plano</button></div></section>
     <section><h2>Cópia de segurança</h2>
     <div class="tools"><button data-act="csvexp">Baixar planilha com tudo</button></div>
     <p class="note">Abre no Excel ou no Google Planilhas.</p></section>
@@ -1532,6 +1555,7 @@ $('#addm').addEventListener('click', e => {
   if (b.dataset.add === 'hand') openForm();
   else if (b.dataset.add === 'img') { openForm(); $('#fFile').value = ''; $('#fFile').click(); }
   else if (b.dataset.add === 'pdf') $('#pdfIn').click();
+  else if (b.dataset.add === 'loan') openLoan();
 });
 $('#prev').addEventListener('click', () => { S.cur = C.addMonths(S.cur, -1); render(); });
 $('#next').addEventListener('click', () => { S.cur = C.addMonths(S.cur, 1); render(); });
@@ -1604,6 +1628,10 @@ document.addEventListener('click', e => {
   else if (act === 'mreset') { delete S.cfg.mesOrder; delete S.cfg.mesHide; store.putCfg(S.cfg); toast('Ordem padrão'); render(); }
   else if (act === 'impskip') { S.cfg.impSkip = { ...(S.cfg.impSkip || {}), [el.dataset.aid]: el.dataset.due }; store.putCfg(S.cfg); toast('Lembrete dispensado até a próxima fatura'); render(); }
   else if (act === 'parc') openParc();
+  else if (act === 'plan') showDet('Meu plano', `<div class="plantxt">${esc(S.cfg.plan || '')}</div><div class="tools" style="margin-top:14px"><button data-act="planedit">Editar o plano</button></div>`);
+  else if (act === 'planedit') { $('#det').close(); location.hash = '#mais'; setTimeout(() => $('#planTxt') && $('#planTxt').focus(), 80); }
+  else if (act === 'plansave') { S.cfg.plan = $('#planTxt').value.trim(); why('Atualizou o plano'); saveCfg(true); toast('Plano salvo'); }
+  else if (act === 'loansave2') saveLoan();
   else if (act === 'syncform') syncForm(el.dataset.k);
   else if (act === 'syncsave') syncSave(el.dataset.k);
   else if (act === 'restform') restForm(el.dataset.k, el.dataset.total);
